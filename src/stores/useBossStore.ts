@@ -7,6 +7,8 @@
 
 import { create } from 'zustand'
 import type { BossData, BossTerrain, BossArmorType } from '../types/boss'
+import { useMultiTargetStore } from './useMultiTargetStore'
+import { useTimelineStore } from './useTimelineStore'
 
 /** 按 Boss.Id 查找（不依赖 JSON key 与 Id 一致） */
 function getBossById(bosses: Record<string, BossData> | null, id: number): BossData | null {
@@ -64,16 +66,29 @@ export const useBossStore = create<BossState>((set, get) => ({
     },
 
     selectBoss: (id) => {
-        // 切换 Boss 时自动更新地形和装甲为 Boss 的默认值
+        // 切换 Boss 时自动更新地形和装甲为 Boss 的默认值，并清理上一场战斗的多目标转场/焦点残留
+        const prevId = get().selectedBossId
         const boss = getBossById(get().bosses, id)
         set({
             selectedBossId: id,
             selectedTerrain: boss?.Terrain[0] ?? 'Street',
             selectedArmorType: boss?.ArmorType ?? 'HeavyArmor',
         })
+        if (id !== prevId) {
+            useMultiTargetStore.getState().reset()
+            useTimelineStore.getState().reconcileTargetGroupsForBoss(id, get().selectedDifficulty, 0, [])
+        }
     },
 
-    selectDifficulty: (d) => set({ selectedDifficulty: d }),
+    selectDifficulty: (d) => {
+        set({ selectedDifficulty: d })
+        const bossId = get().selectedBossId
+        if (bossId > 0) {
+            useMultiTargetStore.getState().pruneForCatalog(bossId, d)
+            const mt = useMultiTargetStore.getState().config
+            useTimelineStore.getState().reconcileTargetGroupsForBoss(bossId, d, mt.startingPhaseIndex, mt.phaseTransitions)
+        }
+    },
 
     selectTerrain: (t) => set({ selectedTerrain: t }),
 

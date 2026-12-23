@@ -54,6 +54,7 @@ export interface PendingEffect {
   lockedTargets?: readonly LockedHitTarget[]
   lockedPhaseIndex?: number
   targetSelectionStatus?: 'resolved' | 'pending_selection'
+  targetSelectionReason?: string
 }
 
 export interface PendingSummon {

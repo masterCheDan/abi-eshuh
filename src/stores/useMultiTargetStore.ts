@@ -9,9 +9,11 @@
 
 import { create } from 'zustand'
 import type { CrabConfig } from '../domain/oilCrab'
-import type {
-  PerCastTargetOverride,
-  PhaseTransitionEvent,
+import {
+  findTargetInPhase,
+  getBossDifficultyCatalog,
+  type PerCastTargetOverride,
+  type PhaseTransitionEvent,
 } from '../domain/multiTarget'
 
 export const MULTI_TARGET_LS_KEY = 'abi-multi-target-v1'
@@ -151,6 +153,7 @@ interface MultiTargetStoreState {
   setPhaseDefaultFocus: (phaseIndex: number, targetId: string | undefined) => void
   upsertPerCastOverride: (override: PerCastTargetOverride) => void
   removePerCastOverride: (castId: string) => void
+  pruneForCatalog: (bossId: number, difficulty: number) => void
   clearImportNotices: () => void
 }
 
@@ -247,6 +250,46 @@ export const useMultiTargetStore = create<MultiTargetStoreState>((set) => ({
         perCastOverrides: state.config.perCastOverrides.filter((ov) => ov.castId !== castId),
       },
     })),
+
+  pruneForCatalog: (bossId, difficulty) =>
+    set((state) => {
+      const catalog = getBossDifficultyCatalog(bossId, difficulty)
+      if (!catalog) {
+        return { config: defaultMultiTargetPlanConfig(), importNotices: [] }
+      }
+      const maxPhase = Math.max(0, catalog.phases.length - 1)
+      const startingPhaseIndex = Math.min(state.config.startingPhaseIndex, maxPhase)
+      const phaseTransitions = state.config.phaseTransitions.filter(
+        (tr) => tr.toPhaseIndex > startingPhaseIndex && tr.toPhaseIndex <= maxPhase,
+      )
+      const phaseDefaultFocus: Record<number, string> = {}
+      for (const [key, targetId] of Object.entries(state.config.phaseDefaultFocus)) {
+        const phaseIdx = Number(key)
+        if (
+          Number.isInteger(phaseIdx) &&
+          phaseIdx >= 0 &&
+          phaseIdx <= maxPhase &&
+          findTargetInPhase(bossId, difficulty, phaseIdx, targetId)
+        ) {
+          phaseDefaultFocus[phaseIdx] = targetId
+        }
+      }
+      const perCastOverrides = state.config.perCastOverrides.filter(
+        (ov) =>
+          ov.phaseIndex >= 0 &&
+          ov.phaseIndex <= maxPhase &&
+          ov.groups.every((g) => Boolean(findTargetInPhase(bossId, difficulty, ov.phaseIndex, g.targetId))),
+      )
+      return {
+        config: {
+          ...state.config,
+          startingPhaseIndex,
+          phaseTransitions,
+          phaseDefaultFocus,
+          perCastOverrides,
+        },
+      }
+    }),
 
   clearImportNotices: () => set({ importNotices: [] }),
 }))

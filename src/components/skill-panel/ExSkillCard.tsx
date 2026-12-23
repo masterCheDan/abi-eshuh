@@ -30,6 +30,8 @@ import { activeSummonsAtFrame } from '../../engine'
 
 interface ExSkillCardProps { student: Student }
 
+const EMPTY_TARGET_GROUPS: TargetGroupEntry[] = []
+
 export function ExSkillCard({ student }: ExSkillCardProps) {
   const { t } = useI18n()
   const [vMin, setMin] = useState('0')
@@ -38,12 +40,18 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
   const [vMs, setMs] = useState('0')
   const [targetIds, setTargetIds] = useState<number[]>([])
   const [targetSummonIds, setTargetSummonIds] = useState<string[]>([])
-  const [targetGroups, setTargetGroups] = useState<TargetGroupEntry[]>([])
+  const [scopedTargetGroups, setScopedTargetGroups] = useState<{ scope: string; groups: TargetGroupEntry[] }>({
+    scope: '',
+    groups: [],
+  })
   const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(undefined)
   const addSkillBlock = useTimelineStore((s) => s.addSkillBlock)
   const slots = useSquadStore((s) => s.config.slots)
   const selectedBossId = useBossStore((s) => s.selectedBossId)
   const selectedDifficulty = useBossStore((s) => s.selectedDifficulty)
+  const targetScopeKey = `${selectedBossId}:${selectedDifficulty}`
+  const targetGroups = scopedTargetGroups.scope === targetScopeKey ? scopedTargetGroups.groups : EMPTY_TARGET_GROUPS
+  const setTargetGroups = (groups: TargetGroupEntry[]) => setScopedTargetGroups({ scope: targetScopeKey, groups })
   const mtConfig = useMultiTargetStore((s) => s.config)
   const isOilCrab = selectedBossId === OIL_CRAB_BOSS_ID
 

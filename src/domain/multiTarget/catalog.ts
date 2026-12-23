@@ -547,7 +547,6 @@ function buildHod(difficulty: RaidDifficulty): BossDifficultyTargetCatalog {
             name: '侵蚀之柱（道中）',
             faction: 'enemy',
             selectionMode: 'direct',
-            isPrimary: true,
             cap: { kind: 'known', maxOnScreen: 2, evidence: 'Hod 道中两柱先后出现。' },
             eligibility: enemyStandardEligibility('Hod 道中侵蚀之柱。'),
             stats: { source: 'boss_unit', matchUnitIdSuffix: 1, evidence: 'data/raids.json[7].EnemyList -> data/enemies.json (suffix 01: 侵蚀之柱)' },

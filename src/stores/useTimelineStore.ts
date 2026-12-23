@@ -2,6 +2,12 @@ import { create } from 'zustand'
 import type { Student } from '../types/student'
 import type { StudentLane, SkillBlock, NsSuggestion } from '../types/timeline'
 import type { CrabPart } from '../domain/oilCrab'
+import {
+  resolvePhaseAtFrame,
+  validateTargetGroups,
+  type PhaseTransitionEvent,
+  type SkillActionKind,
+} from '../domain/multiTarget'
 
 type SkillBlockInput = SkillBlock & { crabTarget?: CrabPart }
 import { normalizeTrigger } from '../domain/triggerEvidence'
@@ -117,6 +123,13 @@ interface TimelineStore {
   replaceAllLanes: (lanes: StudentLane[]) => void
   /** 更新指定技能块的字段（用于人工校准等单字段修改） */
   updateSkillBlock: (slotIndex: number, skillIndex: number, patch: Partial<SkillBlockInput>) => void
+  /** 切换 Boss 或难度时校验已放技能的目标分组；失效目标清空并标为待重选，避免残留或导出无法导入的方案。 */
+  reconcileTargetGroupsForBoss: (
+    bossId: number,
+    difficulty: number,
+    startingPhaseIndex: number,
+    phaseTransitions: readonly PhaseTransitionEvent[],
+  ) => void
   /** 切换滚轮模式 */
   toggleScrollMode: () => void
 }
@@ -213,6 +226,49 @@ export const useTimelineStore = create<TimelineStore>((set) => ({
   clearTimeline: () => set({ lanes: createEmptyLanes('normal'), suggestions: [] }),
 
   replaceAllLanes: (lanes) => set({ lanes }),
+
+  reconcileTargetGroupsForBoss: (bossId, difficulty, startingPhaseIndex, phaseTransitions) =>
+    set((state) => {
+      let changed = false
+      const nextLanes = state.lanes.map((lane) => {
+        let laneChanged = false
+        const nextSkills = lane.skills.map((skill) => {
+          const next = { ...skill }
+          let skillChanged = false
+          if (bossId !== 14 && next.crabTarget !== undefined) {
+            next.crabTarget = undefined
+            skillChanged = true
+          }
+          if (next.targetGroups && next.targetGroups.length > 0) {
+            if (bossId <= 0 || bossId === 14) {
+              next.targetGroups = undefined
+              next.targetInteraction = undefined
+              next.targetSelectionStatus = undefined
+              next.targetSelectionReason = undefined
+              skillChanged = true
+            } else {
+              const phase = resolvePhaseAtFrame(startingPhaseIndex, phaseTransitions, next.startFrame)
+              const action: SkillActionKind = next.type === 'ex' ? 'EX' : next.type === 'ns' ? 'NS' : 'SS'
+              const check = validateTargetGroups(bossId, difficulty, phase, next.targetGroups, {
+                action,
+                interaction: next.targetInteraction ?? 'attack',
+              })
+              if (!check.valid) {
+                next.targetGroups = undefined
+                next.targetSelectionStatus = 'pending_selection'
+                next.targetSelectionReason = '切换战斗/难度后原目标已失效，请点击重选目标'
+                skillChanged = true
+              }
+            }
+          }
+          if (skillChanged) laneChanged = true
+          return skillChanged ? next : skill
+        })
+        if (laneChanged) changed = true
+        return laneChanged ? { ...lane, skills: nextSkills } : lane
+      })
+      return changed ? { lanes: nextLanes } : state
+    }),
 
   toggleScrollMode: () =>
     set((state) => ({

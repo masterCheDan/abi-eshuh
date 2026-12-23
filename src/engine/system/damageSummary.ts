@@ -139,11 +139,28 @@ export interface DamageSummaryResult {
   normalAttackExpected: number
   /** 已确认传递至本体/接收方的期望伤害合计（与直伤分列，不重复计入）。 */
   transferredExpected: number
+  /** 直接命中 Boss 本体的期望伤害（含未标记角色类别的旧单体条目）。 */
+  bossBodyDirectExpected: number
+  /** 直接命中共享血池单位（如 KAITEN P1 五色回转者）的期望伤害，按每次命中合并一次，不重复扣本体。 */
+  sharedHpPoolExpected: number
+  /** 直接命中非本体对象（分身、小怪、侵蚀之柱、导弹、引导装置等）的期望伤害。 */
+  nonBodyDirectExpected: number
+  /** 实际削减 Boss 本体 / 共享血池的总贡献 = 本体直伤 + 共享血池合计 + 向本体传递伤害。 */
+  bossHpContributionExpected: number
+  /** 按共享血池 ID 汇总的扣血合计（逐人结算后合并扣一次）。 */
+  bySharedPool: Array<{
+    poolId: string
+    expected: number
+    count: number
+  }>
   /** 因目标待指定或面板缺失未能纳入确定总伤的条目数。 */
   incompleteCount: number
   /** 按目标目录 ID 汇总的直伤与传伤贡献。 */
   byTarget: Array<{
     targetCatalogId: string
+    targetName?: string
+    role?: 'boss_body' | 'shared_hp_pool' | 'non_body'
+    sharedHpPoolId?: string
     directExpected: number
     transferredExpected: number
     transferredToTargetId?: string
@@ -199,11 +216,18 @@ export function summarizeDamage(
   let skillExpected = 0
   let normalAttackExpected = 0
   let transferredExpected = 0
+  let bossBodyDirectExpected = 0
+  let sharedHpPoolExpected = 0
+  let nonBodyDirectExpected = 0
   let incompleteCount = 0
   let estimated = 0
   let excluded = 0
+  const bySharedPoolMap = new Map<string, { poolId: string; expected: number; count: number }>()
   const byTargetMap = new Map<string, {
     targetCatalogId: string
+    targetName?: string
+    role?: 'boss_body' | 'shared_hp_pool' | 'non_body'
+    sharedHpPoolId?: string
     directExpected: number
     transferredExpected: number
     transferredToTargetId?: string
@@ -224,17 +248,36 @@ export function summarizeDamage(
     critical += value.critical
     if (isAa) normalAttackExpected += value.expected
     else skillExpected += value.expected
+
+    const role = entry.targetContributionRole ?? (entry.sharedHpPoolId ? 'shared_hp_pool' : 'boss_body')
+    if (role === 'shared_hp_pool') {
+      sharedHpPoolExpected += value.expected
+      const poolId = entry.sharedHpPoolId ?? 'shared_hp_pool'
+      const pool = bySharedPoolMap.get(poolId) ?? { poolId, expected: 0, count: 0 }
+      pool.expected += value.expected
+      pool.count++
+      bySharedPoolMap.set(poolId, pool)
+    } else if (role === 'non_body') {
+      nonBodyDirectExpected += value.expected
+    } else {
+      bossBodyDirectExpected += value.expected
+    }
+
     if (entry.transferredExpected !== undefined && entry.transferredExpected > 0) {
       transferredExpected += entry.transferredExpected
     }
     if (entry.targetCatalogId) {
       const bucket = byTargetMap.get(entry.targetCatalogId) ?? {
         targetCatalogId: entry.targetCatalogId,
+        ...(entry.targetCatalogName ? { targetName: entry.targetCatalogName } : {}),
+        role,
+        ...(entry.sharedHpPoolId ? { sharedHpPoolId: entry.sharedHpPoolId } : {}),
         directExpected: 0,
         transferredExpected: 0,
         ...(entry.transferredToTargetId ? { transferredToTargetId: entry.transferredToTargetId } : {}),
         count: 0,
       }
+      if (!bucket.targetName && entry.targetCatalogName) bucket.targetName = entry.targetCatalogName
       bucket.directExpected += value.expected
       if (entry.transferredExpected !== undefined) {
         bucket.transferredExpected += entry.transferredExpected
@@ -268,6 +311,8 @@ export function summarizeDamage(
     && Number.isFinite(opts.groggyGauge)
     && opts.groggyGauge > 0
 
+  const bossHpContributionExpected = bossBodyDirectExpected + sharedHpPoolExpected + transferredExpected
+
   return {
     expected,
     normal,
@@ -275,6 +320,11 @@ export function summarizeDamage(
     skillExpected,
     normalAttackExpected,
     transferredExpected,
+    bossBodyDirectExpected,
+    sharedHpPoolExpected,
+    nonBodyDirectExpected,
+    bossHpContributionExpected,
+    bySharedPool: [...bySharedPoolMap.values()].sort((a, b) => b.expected - a.expected),
     incompleteCount,
     byTarget: [...byTargetMap.values()].sort((a, b) => b.directExpected - a.directExpected),
     estimated,

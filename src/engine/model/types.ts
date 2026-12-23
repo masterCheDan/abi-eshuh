@@ -235,6 +235,12 @@ export interface EffectLedgerEntry {
   crabPart?: CrabPart
   /** 通用多目标目录对象 ID（释放时锁定）。 */
   targetCatalogId?: string
+  /** 通用多目标目录显示名称。 */
+  targetCatalogName?: string
+  /** 共享血池 ID（如 KAITEN P1 五色回转者共享血池）。 */
+  sharedHpPoolId?: string
+  /** 伤害归属类别：本体直伤 / 共享血池 / 非本体（分身、小怪、柱、装置等）。 */
+  targetContributionRole?: 'boss_body' | 'shared_hp_pool' | 'non_body'
   /** 释放时锁定的阶段索引（0-based）。 */
   lockedPhaseIndex?: number
   /** 整次施放中的命中序号（0-based）。 */

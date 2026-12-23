@@ -7,6 +7,7 @@ import { useDamageStore } from './useDamageStore'
 import { useMultiTargetStore } from './useMultiTargetStore'
 import { OIL_CRAB_BOSS_ID, isOilCrabConfigEmpty, useOilCrabStore } from './useOilCrabStore'
 import { defaultDamageConfig } from '../domain/damage'
+import { resolvePhaseAtFrame, validateTargetGroups, type SkillActionKind } from '../domain/multiTarget'
 import type { SquadSlot } from '../types/squad'
 import type { NsSuggestion, StudentLane } from '../types/timeline'
 
@@ -31,7 +32,37 @@ export function currentPlanSnapshot() {
   const multiTarget = crabCfg && !isOilCrabConfigEmpty(crabCfg)
     ? { ...baseMt, crabConfig: crabCfg }
     : baseMt
-  return { lanes: timeline.lanes, slots: squad.config.slots, deckOrder: squad.deckOrder, pendingSuggestions: timeline.suggestions.length,
+  // 防御性清理：若已放事件携带与当前 Boss/难度/阶段冲突的旧 targetGroups，导出前转为 pending_selection，绝不生成无法再导入的分享码
+  const safeLanes: StudentLane[] =
+    boss.selectedBossId > 0 && boss.selectedBossId !== OIL_CRAB_BOSS_ID
+      ? timeline.lanes.map((lane) => ({
+          ...lane,
+          skills: lane.skills.map((skill) => {
+            if (!skill.targetGroups || skill.targetGroups.length === 0) return skill
+            const phase = resolvePhaseAtFrame(
+              multiTarget.startingPhaseIndex,
+              multiTarget.phaseTransitions,
+              skill.startFrame,
+            )
+            const action: SkillActionKind = skill.type === 'ex' ? 'EX' : skill.type === 'ns' ? 'NS' : 'SS'
+            const check = validateTargetGroups(
+              boss.selectedBossId,
+              boss.selectedDifficulty,
+              phase,
+              skill.targetGroups,
+              { action, interaction: skill.targetInteraction ?? 'attack' },
+            )
+            if (check.valid) return skill
+            return {
+              ...skill,
+              targetGroups: undefined,
+              targetSelectionStatus: 'pending_selection' as const,
+              targetSelectionReason: '原目标在当前战斗/阶段已失效，请重选目标',
+            }
+          }),
+        }))
+      : timeline.lanes
+  return { lanes: safeLanes, slots: squad.config.slots, deckOrder: squad.deckOrder, pendingSuggestions: timeline.suggestions.length,
     nsScheduling: alignNsScheduling(useNsSchedulingStore.getState().config, timeline.lanes.map(lane => lane.student?.Id ?? null)),
     multiTarget,
     env: { damage: useDamageStore.getState().config, bossId: boss.selectedBossId, difficulty: boss.selectedDifficulty, armorType: boss.selectedArmorType, terrain: ['Street', 'Outdoor', 'Indoor'].indexOf(boss.selectedTerrain), maxFrame: timeline.frameLimit ?? durationFrames(boss.bosses, boss.selectedBossId, boss.selectedDifficulty) } }

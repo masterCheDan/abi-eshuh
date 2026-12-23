@@ -504,13 +504,22 @@ export function DamagePanel() {
 
           {config.enabled && !computing && !oilCrabDamage && summary.byTarget.length > 0 && (
             <div className="flex flex-wrap items-center gap-1 mt-1">
+              {(summary.nonBodyDirectExpected > 0 || summary.sharedHpPoolExpected > 0 || summary.transferredExpected > 0) && (
+                <span
+                  className="text-[9px] px-1.5 py-0.5 rounded font-mono font-semibold"
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                >
+                  本体贡献 {format(summary.bossHpContributionExpected)}
+                  {summary.nonBodyDirectExpected > 0 ? ` · 非本体 ${format(summary.nonBodyDirectExpected)}` : ''}
+                </span>
+              )}
               {summary.byTarget.map((item) => (
                 <span
                   key={item.targetCatalogId}
                   className="text-[9px] px-1.5 py-0.5 rounded font-mono"
                   style={{ background: 'var(--bg-surface-alt)', color: 'var(--text-secondary)' }}
                 >
-                  {item.targetCatalogId} 直伤 {format(item.directExpected)}
+                  {item.targetName ?? item.targetCatalogId} 直伤 {format(item.directExpected)}
                   {item.transferredExpected > 0 ? ` / 传伤 ${format(item.transferredExpected)}` : ''}
                 </span>
               ))}
@@ -1453,6 +1462,99 @@ export function DamagePanel() {
                 </div>
               )}
 
+              {!oilCrabDamage && (summary.byTarget.length > 0 || summary.incompleteCount > 0) && (
+                <div className="rounded-lg border p-3 space-y-2.5" style={{ borderColor: 'var(--border)' }} data-testid="multi-target-damage-breakdown">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <h3 className="text-xs font-semibold">多目标伤害归属</h3>
+                    {summary.incompleteCount > 0 && (
+                      <span
+                        className="text-[10px] px-1.5 py-0.5 rounded font-semibold"
+                        style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
+                      >
+                        含 {summary.incompleteCount} 项待指定或缺失面板（未计入确定总伤）
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="rounded px-2.5 py-1.5 border" style={{ background: 'var(--bg-surface-alt)', borderColor: 'var(--border-light)' }}>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>本体 / 共享血池贡献</div>
+                      <div className="font-mono font-semibold mt-0.5" style={{ color: 'var(--accent)' }}>
+                        {format(summary.bossHpContributionExpected)}
+                      </div>
+                    </div>
+                    <div className="rounded px-2.5 py-1.5 border" style={{ background: 'var(--bg-surface-alt)', borderColor: 'var(--border-light)' }}>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>非本体直伤（分身/小怪/柱）</div>
+                      <div className="font-mono font-semibold mt-0.5">
+                        {format(summary.nonBodyDirectExpected)}
+                      </div>
+                    </div>
+                    <div className="rounded px-2.5 py-1.5 border" style={{ background: 'var(--bg-surface-alt)', borderColor: 'var(--border-light)' }}>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>向本体传递伤害</div>
+                      <div className="font-mono font-semibold mt-0.5">
+                        {format(summary.transferredExpected)}
+                      </div>
+                    </div>
+                    <div className="rounded px-2.5 py-1.5 border" style={{ background: 'var(--bg-surface-alt)', borderColor: 'var(--border-light)' }}>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>共享血池合计（不重复扣本体）</div>
+                      <div className="font-mono font-semibold mt-0.5">
+                        {format(summary.sharedHpPoolExpected)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {summary.byTarget.length > 0 && (
+                    <div className="space-y-1.5">
+                      {summary.byTarget.map((item) => {
+                        const share = summary.expected > 0 ? (item.directExpected / summary.expected) * 100 : 0
+                        const roleLabel =
+                          item.role === 'shared_hp_pool'
+                            ? '共享血池'
+                            : item.role === 'non_body'
+                              ? '非本体（分身/小怪/柱）'
+                              : '本体'
+                        const barColor =
+                          item.role === 'non_body'
+                            ? 'var(--warn)'
+                            : item.role === 'shared_hp_pool'
+                              ? 'var(--type-blue)'
+                              : 'var(--accent)'
+                        return (
+                          <div key={item.targetCatalogId} className="text-xs">
+                            <div className="flex justify-between items-center mb-1 gap-2 flex-wrap">
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className="w-2 h-2 rounded-full" style={{ background: barColor }} />
+                                <span className="font-medium">{item.targetName ?? item.targetCatalogId}</span>
+                                <span
+                                  className="text-[9px] px-1.5 py-px rounded"
+                                  style={{ background: 'var(--bg-surface-alt)', color: 'var(--text-muted)' }}
+                                >
+                                  {roleLabel}
+                                </span>
+                                <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                  {item.count} 次命中
+                                </span>
+                              </span>
+                              <span className="font-mono">
+                                直伤 {format(item.directExpected)}
+                                {item.transferredExpected > 0 ? ` · 传伤 ${format(item.transferredExpected)}` : ''}
+                                {' '}
+                                <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                  ({share.toFixed(1)}%)
+                                </span>
+                              </span>
+                            </div>
+                            <div className="h-2 rounded overflow-hidden" style={{ background: 'var(--bg-surface-alt)' }}>
+                              <div className="h-full rounded" style={{ width: `${share}%`, background: barColor }} />
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {summary.students.length > 0 && (
                 <div className="rounded-lg border p-3 space-y-2" style={{ borderColor: 'var(--border)' }}>
                   <h3 className="text-xs font-semibold">角色伤害构成</h3>
@@ -1538,6 +1640,43 @@ export function DamagePanel() {
                             <span className="block text-[10px]" style={{ color: isAa ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
                               {kindLabel}{entry.effectType === 'DamageDebuff' ? ' · 持续伤害' : ''}
                             </span>
+                            {!crab && (entry.targetCatalogId || entry.damageIncompleteReason) && (
+                              <div className="flex flex-wrap items-center gap-1 mt-1">
+                                {entry.targetCatalogId && (
+                                  <span
+                                    className="text-[9px] px-1.5 py-px rounded font-medium"
+                                    style={{
+                                      background: entry.targetContributionRole === 'non_body' ? 'var(--warn-soft)' : 'var(--accent-soft)',
+                                      color: entry.targetContributionRole === 'non_body' ? 'var(--warn)' : 'var(--accent)',
+                                    }}
+                                  >
+                                    {entry.lockedPhaseIndex !== undefined ? `P${entry.lockedPhaseIndex + 1} · ` : ''}
+                                    {entry.targetCatalogName ?? entry.targetCatalogId}
+                                    {entry.targetContributionRole === 'shared_hp_pool'
+                                      ? '（共享血池）'
+                                      : entry.targetContributionRole === 'non_body'
+                                        ? '（非本体）'
+                                        : ''}
+                                  </span>
+                                )}
+                                {entry.transferredExpected !== undefined && entry.transferredExpected > 0 && (
+                                  <span
+                                    className="text-[9px] px-1.5 py-px rounded font-mono"
+                                    style={{ background: 'var(--ok-soft)', color: 'var(--ok)' }}
+                                  >
+                                    传伤 {format(entry.transferredExpected)}
+                                  </span>
+                                )}
+                                {entry.damageIncompleteReason && (
+                                  <span
+                                    className="text-[9px] px-1.5 py-px rounded font-medium"
+                                    style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
+                                  >
+                                    待核/待指定
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             {crab && (
                               <div className="flex flex-wrap items-center gap-1 mt-1">
                                 <span

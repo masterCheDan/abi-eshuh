@@ -8,7 +8,10 @@ import type { Student, SkillEffect } from '../../types/student'
 import {
   createCastTargetLock,
   getBossDifficultyCatalog,
+  listSelectableTargets,
   resolveAutoTarget,
+  resolvePhaseAtFrame,
+  validateTargetGroups,
   type LockedHitTarget,
   type SkillActionKind,
   type TargetGroupEntry,
@@ -95,11 +98,15 @@ export class EffectScheduler {
 
   schedule(intent: Intent, skill: ResolvedSkill, frame: number, runtimes: Map<number, StudentRuntimeState>, actionId?: string, crabAction?: CrabAction): void {
     // 释放帧锁定多目标：同帧转场先于新施放完成，跨阶段命中仍按锁定对象与序位结算。
-    // 自动 NS（及未显式指定 targetGroups 的敌方 NS）统一走 resolveAutoTarget 推断或标待指定。
+    // 多目标阶段严禁静默回退到 -1 主 Boss：
+    // - 显式 targetGroups 不合法或跨阶段时标 pending_selection
+    // - 自动/手动 NS 缺省走 resolveAutoTarget
+    // - EX/SS 缺省仅在当前阶段存在唯一合法敌方目标时自动解析，否则标 pending_selection
     const env = this.executor.getEnv()
     let lockedTargets: readonly LockedHitTarget[] | undefined
     let lockedPhaseIndex: number | undefined
     let effectiveSelectionStatus = intent.targetSelectionStatus
+    let effectiveSelectionReason: string | undefined
     const bossData =
       env && env.bossId > 0
         ? (SCHEDULER_BOSS_DB[String(env.bossId)] ??
@@ -115,54 +122,99 @@ export class EffectScheduler {
       env.bossId !== 14 &&
       env.multiTarget &&
       (!resolvedGroups || resolvedGroups.length === 0) &&
-      skill.action === 'NS' &&
       intent.targetIds.includes(-1)
     ) {
-      const override = env.multiTarget.perCastOverrides?.find(
-        (o) =>
-          o.castId === intent.id ||
-          (o.studentId === intent.issuerId && o.action === 'NS' && o.frame === frame),
-      )
-      const autoNs = resolveAutoTarget({
-        bossId: env.bossId,
-        difficulty: catalog.difficulty,
-        startingPhaseIndex: env.multiTarget.startingPhaseIndex ?? env.damage?.bossPhaseIndex ?? 0,
-        phaseTransitions: env.multiTarget.phaseTransitions ?? [],
-        frame,
-        studentId: intent.issuerId,
-        action: 'NS',
-        interaction: intent.targetInteraction ?? 'attack',
-        condition: 'free',
-        phaseDefaultFocus: env.multiTarget.phaseDefaultFocus,
-        perCastOverride: override,
-        castId: intent.id,
-      })
-      if (autoNs.status === 'resolved') {
-        resolvedGroups = [{ targetId: autoNs.targetId }]
-      } else {
-        effectiveSelectionStatus = 'pending_selection'
+      const startPhase = env.multiTarget.startingPhaseIndex ?? env.damage?.bossPhaseIndex ?? 0
+      const transitions = env.multiTarget.phaseTransitions ?? []
+      const interaction = intent.targetInteraction ?? 'attack'
+      if (skill.action === 'NS') {
+        const override = env.multiTarget.perCastOverrides?.find(
+          (o) =>
+            o.castId === intent.id ||
+            (o.studentId === intent.issuerId && o.action === 'NS' && o.frame === frame),
+        )
+        const autoNs = resolveAutoTarget({
+          bossId: env.bossId,
+          difficulty: catalog.difficulty,
+          startingPhaseIndex: startPhase,
+          phaseTransitions: transitions,
+          frame,
+          studentId: intent.issuerId,
+          action: 'NS',
+          interaction,
+          condition: 'free',
+          phaseDefaultFocus: env.multiTarget.phaseDefaultFocus,
+          perCastOverride: override,
+          castId: intent.id,
+        })
+        if (autoNs.status === 'resolved') {
+          resolvedGroups = [{ targetId: autoNs.targetId }]
+        } else {
+          effectiveSelectionStatus = 'pending_selection'
+          effectiveSelectionReason = autoNs.reason
+        }
+      } else if (skill.action === 'EX' || skill.action === 'SS') {
+        const activePhase = resolvePhaseAtFrame(startPhase, transitions, frame)
+        const legalEnemies = listSelectableTargets(env.bossId, catalog.difficulty, activePhase, {
+          action: skill.action,
+          interaction,
+          factions: ['enemy', 'device'],
+          includeUnverifiedForManual: false,
+          requireDirectSelectable: true,
+        })
+        if (legalEnemies.length === 1) {
+          resolvedGroups = [{ targetId: legalEnemies[0].entry.id }]
+        } else {
+          effectiveSelectionStatus = 'pending_selection'
+          effectiveSelectionReason =
+            legalEnemies.length === 0
+              ? 'no_legal_target'
+              : '多目标阶段未指定目标，禁止静默代打主 Boss'
+        }
       }
     }
 
     if (env && catalog && resolvedGroups && resolvedGroups.length > 0) {
-      try {
-        const lock = createCastTargetLock({
-          eventId: intent.id,
-          bossId: env.bossId,
-          difficulty: env.difficulty,
-          bossData,
-          startingPhaseIndex: env.multiTarget?.startingPhaseIndex ?? env.damage?.bossPhaseIndex ?? 0,
-          phaseTransitions: env.multiTarget?.phaseTransitions ?? [],
-          studentId: intent.issuerId,
+      const startPhase = env.multiTarget?.startingPhaseIndex ?? env.damage?.bossPhaseIndex ?? 0
+      const transitions = env.multiTarget?.phaseTransitions ?? []
+      const activePhase = resolvePhaseAtFrame(startPhase, transitions, frame)
+      const interaction = intent.targetInteraction ?? 'attack'
+      const validation = validateTargetGroups(
+        env.bossId,
+        catalog.difficulty,
+        activePhase,
+        resolvedGroups,
+        {
           action: skill.action as SkillActionKind,
-          interaction: intent.targetInteraction ?? 'attack',
-          castFrame: frame,
-          groups: resolvedGroups,
-        })
-        lockedTargets = lock.targets
-        lockedPhaseIndex = lock.lockedPhaseIndex
-      } catch {
-        // 非法或跨阶段目标组不崩溃，交由执行/校验层处理
+          interaction,
+        },
+      )
+      if (!validation.valid) {
+        effectiveSelectionStatus = 'pending_selection'
+        effectiveSelectionReason =
+          validation.issues.find((i) => i.severity === 'error')?.message ??
+          '目标不合法或已跨阶段，已标待指定'
+      } else {
+        try {
+          const lock = createCastTargetLock({
+            eventId: intent.id,
+            bossId: env.bossId,
+            difficulty: catalog.difficulty,
+            bossData,
+            startingPhaseIndex: startPhase,
+            phaseTransitions: transitions,
+            studentId: intent.issuerId,
+            action: skill.action as SkillActionKind,
+            interaction,
+            castFrame: frame,
+            groups: resolvedGroups,
+          })
+          lockedTargets = lock.targets
+          lockedPhaseIndex = lock.lockedPhaseIndex
+        } catch {
+          effectiveSelectionStatus = 'pending_selection'
+          effectiveSelectionReason = '目标锁定失败，已标待指定'
+        }
       }
     }
 
@@ -220,6 +272,7 @@ export class EffectScheduler {
         ...(intent.crabTarget ? { crabPart: intent.crabTarget } : {}),
         ...(lockedTargets ? { lockedTargets, lockedPhaseIndex } : {}),
         ...(effectiveSelectionStatus ? { targetSelectionStatus: effectiveSelectionStatus } : {}),
+        ...(effectiveSelectionReason ? { targetSelectionReason: effectiveSelectionReason } : {}),
       }
       this.diagnoseInterruption(pendingEffect)
       if (pendingEffect.frame <= frame) this.executor.apply(pendingEffect, frame, runtimes)

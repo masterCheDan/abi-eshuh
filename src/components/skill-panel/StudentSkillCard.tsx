@@ -44,6 +44,7 @@ const ARMOR_COLORS: Record<string, string> = {
 }
 
 const TERRAIN_KEYS = ['Street', 'Outdoor', 'Indoor'] as const
+const EMPTY_TARGET_GROUPS: TargetGroupEntry[] = []
 
 type ManualTargetPolicy = Extract<SkillTargetPolicy, 'select-ally' | 'select-any'>
 
@@ -221,10 +222,16 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
     const squadStudents = useMemo(() => slots.filter(slot => slot.student).map(slot => slot.student!), [slots])
     const [targetIds, setTargetIds] = useState<number[]>([])
     const [targetSummonIds, setTargetSummonIds] = useState<string[]>([])
-    const [targetGroups, setTargetGroups] = useState<TargetGroupEntry[]>([])
+    const [scopedTargetGroups, setScopedTargetGroups] = useState<{ scope: string; groups: TargetGroupEntry[] }>({
+        scope: '',
+        groups: [],
+    })
     const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(undefined)
     const selectedBossId = useBossStore((s) => s.selectedBossId)
     const selectedDifficulty = useBossStore((s) => s.selectedDifficulty)
+    const targetScopeKey = `${selectedBossId}:${selectedDifficulty}`
+    const targetGroups = scopedTargetGroups.scope === targetScopeKey ? scopedTargetGroups.groups : EMPTY_TARGET_GROUPS
+    const setTargetGroups = (groups: TargetGroupEntry[]) => setScopedTargetGroups({ scope: targetScopeKey, groups })
     const mtConfig = useMultiTargetStore((s) => s.config)
     const isOilCrab = selectedBossId === OIL_CRAB_BOSS_ID
     const simulation = useSimulationStore((s) => s.result)

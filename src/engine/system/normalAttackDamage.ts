@@ -403,6 +403,9 @@ export class NormalAttackDamageTracker {
 
     // 通用多目标普攻自动解析：待指定时仍推进普攻/弹药/换弹与次数型 NS，仅将伤害标为待核不入确定总伤
     let resolvedAaTargetId: string | undefined
+    let resolvedAaTargetName: string | undefined
+    let resolvedAaSharedPoolId: string | undefined
+    let resolvedAaRole: EffectLedgerEntry['targetContributionRole'] | undefined
     let resolvedAaPhaseIndex: number | undefined
     let aaTargetStatsOverride: ReturnType<typeof resolveTargetStats>['stats'] | undefined
     let aaTransferTargetId: string | undefined
@@ -439,6 +442,13 @@ export class NormalAttackDamageTracker {
         const entry = findTargetInPhase(this.env.bossId, this.env.difficulty, autoRes.phaseIndex, autoRes.targetId)
         const bossData = AA_BOSS_DB[String(this.env.bossId)] ?? Object.values(AA_BOSS_DB).find((b) => b.Id === this.env.bossId) ?? null
         if (entry) {
+          resolvedAaTargetName = entry.name
+          resolvedAaSharedPoolId = entry.sharedHpPoolId
+          resolvedAaRole = entry.sharedHpPoolId
+            ? 'shared_hp_pool'
+            : entry.isPrimary
+              ? 'boss_body'
+              : 'non_body'
           const statRes = resolveTargetStats(entry, bossData, this.env.difficulty)
           if (statRes.status === 'complete') {
             aaTargetStatsOverride = statRes.stats
@@ -506,6 +516,9 @@ export class NormalAttackDamageTracker {
         targetId: -1,
         ...(crab ? { crabPart: crab.part } : {}),
         ...(resolvedAaTargetId ? { targetCatalogId: resolvedAaTargetId } : {}),
+        ...(resolvedAaTargetName ? { targetCatalogName: resolvedAaTargetName } : {}),
+        ...(resolvedAaSharedPoolId ? { sharedHpPoolId: resolvedAaSharedPoolId } : {}),
+        ...(resolvedAaRole ? { targetContributionRole: resolvedAaRole } : {}),
         ...(resolvedAaPhaseIndex !== undefined ? { lockedPhaseIndex: resolvedAaPhaseIndex } : {}),
         ...(aaTransferTargetId ? { transferredToTargetId: aaTransferTargetId } : {}),
         ...(transferredExpected !== undefined ? { transferredExpected } : {}),

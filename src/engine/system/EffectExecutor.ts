@@ -4,6 +4,7 @@
  */
 import type { Student, SkillEffect } from '../../types/student'
 import type { CrabPart } from '../../domain/oilCrab'
+import { findTargetInPhase } from '../../domain/multiTarget'
 import type { BattleEnv, EffectAuditRecord, EffectLedgerEntry, Formation, SkillRef, StudentRuntimeState, SummonInstance } from '../model/types'
 import { estimateDamage, snapshotDamageStats } from './damageEstimation'
 import { crabActionForSkill, isOilCrabEnv, resolveOilCrabState, type CrabState } from './oilCrabRuntime'
@@ -693,6 +694,10 @@ export class EffectExecutor {
 
     // 1. 待指定目标：保留记录但不计入确定总伤
     if (this.env?.damage?.enabled && isDamageType && targetId === -1 && pending.targetSelectionStatus === 'pending_selection') {
+      const reason = pending.targetSelectionReason ?? '目标待指定，暂不计入确定总伤'
+      const detailSuffix = pending.targetSelectionReason
+        ? `pending_selection:${pending.targetSelectionReason}`
+        : 'pending_selection'
       this.ledger.push({
         ...(pending.actionId != null ? { actionId: pending.actionId } : {}),
         effectIndex: pending.effectIndex,
@@ -703,9 +708,9 @@ export class EffectExecutor {
         effectType: type,
         value,
         hits: effect.Hits?.length ?? 1,
-        detail: detail ? `${detail}:pending_selection` : 'pending_selection',
+        detail: detail ? `${detail}:${detailSuffix}` : detailSuffix,
         damageIncompleteReason: 'pending_selection',
-        damage: { status: 'unsupported', reasons: ['目标待指定，暂不计入确定总伤'] },
+        damage: { status: 'unsupported', reasons: [reason] },
       })
       return
     }
@@ -754,6 +759,17 @@ export class EffectExecutor {
             ? damage.expected * primaryTransfer.ratio
             : undefined
 
+        const catalogEntry =
+          pending.lockedPhaseIndex !== undefined
+            ? findTargetInPhase(this.env.bossId, this.env.difficulty, pending.lockedPhaseIndex, locked.targetId)
+            : undefined
+        const sharedPoolId = locked.sharedHpPoolId ?? catalogEntry?.sharedHpPoolId
+        const targetContributionRole: EffectLedgerEntry['targetContributionRole'] = sharedPoolId
+          ? 'shared_hp_pool'
+          : catalogEntry?.isPrimary
+            ? 'boss_body'
+            : 'non_body'
+
         this.ledger.push({
           ...(pending.actionId != null ? { actionId: pending.actionId } : {}),
           effectIndex: pending.effectIndex,
@@ -761,6 +777,9 @@ export class EffectExecutor {
           issuerId: pending.issuerId,
           targetId,
           targetCatalogId: locked.targetId,
+          ...(catalogEntry ? { targetCatalogName: catalogEntry.name } : {}),
+          ...(sharedPoolId ? { sharedHpPoolId: sharedPoolId } : {}),
+          targetContributionRole,
           lockedPhaseIndex: pending.lockedPhaseIndex,
           hitOrder: locked.hitOrder,
           ...(primaryTransfer ? { transferredToTargetId: primaryTransfer.receiverTargetId } : {}),
