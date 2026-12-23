@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStudentStore } from './stores/useStudentStore'
 import { restoreFromStorage } from './stores/squadTimeline'
 import { useSimulationStore } from './stores/useSimulationStore'
@@ -7,6 +7,9 @@ import { useSquadStore } from './stores/useSquadStore'
 import { useBossStore } from './stores/useBossStore'
 import { useTimelineStore } from './stores/useTimelineStore'
 import { useUiStore } from './stores/useUiStore'
+import { defaultPlanNameForLocale, usePlansStore } from './stores/usePlansStore'
+import { withHistorySuspended } from './stores/usePlanHistoryStore'
+import { PlanToolbar } from './components/workspace/PlanToolbar'
 import { Timeline } from './components/timeline/Timeline'
 import { EventLog } from './components/timeline/EventLog'
 import { EffectAuditPanel } from './components/timeline/EffectAuditPanel'
@@ -52,6 +55,7 @@ function AppContent() {
 
   const squadMode = useSquadStore((s) => s.config.mode)
   const assignedCount = useSquadStore((s) => s.config.slots.filter((slot) => slot.student).length)
+  const loadBosses = useBossStore((s) => s.loadBosses)
   const selectedBoss = useBossStore((s) => s.getSelectedBoss())
   const selectedTerrain = useBossStore((s) => s.selectedTerrain)
   const selectedArmorType = useBossStore((s) => s.selectedArmorType)
@@ -61,13 +65,24 @@ function AppContent() {
 
   const [showExport, setShowExport] = useState(false)
   const [showImport, setShowImport] = useState(false)
+  const initialLocaleRef = useRef(locale)
 
   useEffect(() => {
-    loadStudents().then(() => {
-      restoreFromStorage(getStudent)
+    let cancelled = false
+    Promise.all([loadStudents(), loadBosses()]).then(() => {
+      if (cancelled) return
+      const studentDb = useStudentStore.getState().students
+      const studentMap = new Map(Object.values(studentDb ?? {}).map((s) => [s.Id, s]))
+      withHistorySuspended(() => {
+        restoreFromStorage(getStudent)
+      })
+      usePlansStore.getState().hydrate(studentMap, defaultPlanNameForLocale(initialLocaleRef.current, 1))
       useSimulationStore.getState().tick()
     })
-  }, [loadStudents, getStudent])
+    return () => {
+      cancelled = true
+    }
+  }, [loadStudents, loadBosses, getStudent])
 
   const handleClearTimeline = () => {
     if (manualEventsCount === 0) return
@@ -121,8 +136,12 @@ function AppContent() {
           </button>
         </div>
 
-        {/* 右侧：方案操作 + 主题分段胶囊 + 语言胶囊 + 右栏开关 */}
+        {/* 右侧：多方案与撤销重做 + 方案操作 + 主题分段胶囊 + 语言胶囊 + 右栏开关 */}
         <div className="flex items-center gap-2 flex-wrap">
+          <PlanToolbar />
+
+          <span className="h-4 w-px mx-0.5 hidden sm:inline-block" style={{ background: 'var(--border)' }} />
+
           <button type="button" onClick={() => setShowImport(true)} className="ba-icon-btn">
             <IconImport size={13} />
             <span>{t.timeline.import_title}</span>

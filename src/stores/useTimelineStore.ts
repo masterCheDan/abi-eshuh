@@ -126,7 +126,7 @@ export const useTimelineStore = create<TimelineStore>((set) => ({
   confirmSuggestion: (id, patch) => set(state => {
     const suggestion = state.suggestions.find(s => s.id === id)
     if (!suggestion) return state
-    return { suggestions: state.suggestions.filter(s => s.id !== id), lanes: state.lanes.map(lane => lane.slotIndex === suggestion.slotIndex && lane.studentId === suggestion.block.studentId ? { ...lane, skills: [...lane.skills, { ...suggestion.block, ...patch }] } : lane) }
+    return { suggestions: state.suggestions.filter(s => s.id !== id), lanes: state.lanes.map(lane => lane.slotIndex === suggestion.slotIndex && lane.studentId === suggestion.block.studentId ? { ...lane, skills: [...lane.skills, { ...suggestion.block, ...patch, eventId: patch.eventId ?? suggestion.block.eventId ?? newEventId() }] } : lane) }
   }),
   lanes: createInitialLanes(),
   totalFrames: 5400,

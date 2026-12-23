@@ -28,7 +28,9 @@ export function loadSnapshot(): SquadSnapshot | null {
   try {
     const raw = localStorage.getItem(LS_KEY)
     if (!raw) return null
-    return JSON.parse(raw) as SquadSnapshot
+    const parsed = JSON.parse(raw) as Partial<SquadSnapshot>
+    if ((parsed.mode !== 'normal' && parsed.mode !== 'total_assault') || !Array.isArray(parsed.slots)) return null
+    return parsed as SquadSnapshot
   } catch { return null }
 }
 
@@ -46,7 +48,7 @@ function saveSnapshot(mode: SquadMode, slots: SquadSlot[]): void {
       gearLevel: s.gearLevel,
     })),
   }
-  localStorage.setItem(LS_KEY, JSON.stringify(data))
+  try { localStorage.setItem(LS_KEY, JSON.stringify(data)) } catch { /* storage may be unavailable or full */ }
 }
 
 /** 生成常规战斗的卡槽配置（4前台 + 2后台） */

@@ -9,29 +9,36 @@
 import { useSquadStore, loadSnapshot } from './useSquadStore'
 import { useTimelineStore } from './useTimelineStore'
 import { useNsSchedulingStore } from './useNsSchedulingStore'
+import { simulationTransaction } from './simulationTransaction'
 import type { SquadMode } from '../types/squad'
 import type { Student } from '../types/student'
 
 /** 切换队伍模式：同时重置 squad 槽位与时间轴轨道。 */
 export function setMode(mode: SquadMode): void {
-  useSquadStore.getState().setModeConfig(mode)
-  useTimelineStore.getState().initLanes(mode)
-  useNsSchedulingStore.getState().resize(useSquadStore.getState().config.slots.map(slot => slot.student?.Id ?? null))
+  simulationTransaction(() => {
+    useSquadStore.getState().setModeConfig(mode)
+    useTimelineStore.getState().initLanes(mode)
+    useNsSchedulingStore.getState().resize(useSquadStore.getState().config.slots.map(slot => slot.student?.Id ?? null))
+  })
 }
 
 /** 分配学生到指定位置：同时写入 squad 槽位与时间轴轨道。 */
 export function assignStudent(slotIndex: number, student: Student): void {
-  useSquadStore.getState().assignSlotConfig(slotIndex, student)
-  useTimelineStore.getState().assignSlot(slotIndex, student)
-  // A mode belongs to a configured student, not a physical slot reused by another student.
-  useNsSchedulingStore.getState().clearSlot(slotIndex)
+  simulationTransaction(() => {
+    useSquadStore.getState().assignSlotConfig(slotIndex, student)
+    useTimelineStore.getState().assignSlot(slotIndex, student)
+    // A mode belongs to a configured student, not a physical slot reused by another student.
+    useNsSchedulingStore.getState().clearSlot(slotIndex)
+  })
 }
 
 /** 从位置移除学生：同时清空 squad 槽位与时间轴轨道（含技能）。 */
 export function removeStudent(slotIndex: number): void {
-  useSquadStore.getState().removeSlotConfig(slotIndex)
-  useTimelineStore.getState().unassignSlot(slotIndex)
-  useNsSchedulingStore.getState().clearSlot(slotIndex)
+  simulationTransaction(() => {
+    useSquadStore.getState().removeSlotConfig(slotIndex)
+    useTimelineStore.getState().unassignSlot(slotIndex)
+    useNsSchedulingStore.getState().clearSlot(slotIndex)
+  })
 }
 
 /** 从 localStorage 恢复编队（需在 students 加载后调用）。 */
