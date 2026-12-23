@@ -8,6 +8,7 @@
 import type { SkillRef, SummonKind, EffectAuditAction, TriggerSource, TriggerEvidence } from '../../domain/types'
 import type { NsSchedulingConfig, NsSchedulingEligibility } from '../../domain/rules/nsSchedulingRules'
 import type { DamageConfig, DamageEstimate } from '../../domain/damage'
+import type { CrabConfig, CrabPart } from '../../domain/oilCrab'
 export type { NsSchedulingConfig } from '../../domain/rules/nsSchedulingRules'
 
 // 领域层下沉类型的 re-export，保持引擎侧既有 import 不破。
@@ -54,6 +55,7 @@ export interface Intent {
 
 export interface BattleEnv {
   damage?: DamageConfig
+  oilCrab?: CrabConfig
   /** Boss ID (0=无Boss, 仅模拟我方) */
   bossId: number
   /** 难度等级 (1-5 对应 Normal→Torment) */
@@ -207,6 +209,8 @@ export interface EffectLedgerEntry {
   actionId?: string
   effectIndex?: number
   damage?: DamageEstimate
+  /** 多部位 Boss（如油桶蟹）受击部位。 */
+  crabPart?: CrabPart
   /** 区分技能账本项与前锋普攻账本项；未填默认 'skill'。 */
   sourceKind?: 'skill' | 'normal_attack'
   frame: number

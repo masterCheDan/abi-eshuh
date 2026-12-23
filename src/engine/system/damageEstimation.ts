@@ -9,8 +9,10 @@ import {
   type StatTuple,
 } from '../../domain/characterStats'
 import type { Student } from '../../types/student'
+import type { CrabPart } from '../../domain/oilCrab'
 import type { BattleEnv } from '../model/types'
 import type { ActiveEffect, PendingEffect } from './effectRuntime'
+import { crabActionForSkill, isOilCrabEnv, resolveOilCrabState, type CrabState } from './oilCrabRuntime'
 
 // Formula reference: SchaleDB common.js (CharacterStats, SupportStats, SkillDamageInfo).
 // This estimator uses continuous expectation, not the game's per-hit integer rounding.
@@ -30,9 +32,9 @@ const BOSS_DB = bossesJson as unknown as Record<string, BossData>
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
 /** Snapshot only effects currently alive at this precise application point. */
-export function snapshotDamageStats(active: readonly ActiveEffect[], targetId: number): Record<string, number> {
+export function snapshotDamageStats(active: readonly ActiveEffect[], targetId: number, part?: CrabPart): Record<string, number> {
   const stats: Record<string, number> = {}
-  for (const item of active) if (item.targetId === targetId) {
+  for (const item of active) if (item.targetId === targetId && (part == null || item.part == null || item.part === part)) {
     if (item.effect.Type === 'Buff' && item.effect.Stat) {
       // SchaleDB common.js L7771: WeaponPassive CriticalPoint_Base uses separatedFlat (outerFlat / _BaseOuter).
       const statKey = item.skillRef.kind === 'weapon_passive' && item.effect.Stat === 'CriticalPoint_Base'
@@ -102,8 +104,26 @@ export function estimateDamage(input: {
   enemyBuffs: Record<string, number>
   preBattle?: PreBattleStudentStats
   isNormalAttack?: boolean
+  crab?: CrabState
 }): DamageEstimate {
-  const { student, env, config, pending, scale, attackerBuffs: a, enemyBuffs: b } = input
+  const { student, env, config, pending, scale, enemyBuffs: b } = input
+  const crab = input.crab ?? (isOilCrabEnv(env)
+    ? resolveOilCrabState(
+        env,
+        pending.frame,
+        pending.crabAction ?? crabActionForSkill(pending.skillRef, input.isNormalAttack),
+        student.Id,
+        pending.isTick ? pending.crabPart : undefined,
+      )
+    : undefined)
+  if (crab?.blocked) return { status: 'unsupported', reasons: [crab.blocked] }
+  const a = crab?.drumBuff
+    ? {
+        ...input.attackerBuffs,
+        AttackPower_Coefficient: (input.attackerBuffs.AttackPower_Coefficient ?? 0) + 2500,
+        AttackSpeed_Coefficient: (input.attackerBuffs.AttackSpeed_Coefficient ?? 0) + 2500,
+      }
+    : input.attackerBuffs
   const effect = pending.effect
   const reasons: string[] = []
   if (pending.damageTimingUnverified) reasons.push('动作被打断，后续命中未纳入统计')
@@ -116,7 +136,8 @@ export function estimateDamage(input: {
   if (!effect.Scale?.length || !Number.isFinite(scale) || scale < 0) reasons.push('缺少有效伤害倍率')
   if (effect.SourceStat != null && !['AttackPower', 'DefensePower'].includes(effect.SourceStat)) reasons.push('未支持的伤害来源属性')
   if (effect.CriticalCheck != null && !['Check', 'Always', 'Never'].includes(effect.CriticalCheck)) reasons.push('未支持的暴击规则')
-  const armor = ARMOR[student.BulletType]?.[env.armorType]
+  const effectiveArmor = crab ? crab.armor : env.armorType
+  const armor = ARMOR[student.BulletType]?.[effectiveArmor]
   if (armor == null) reasons.push('未知攻击或护甲类型')
   const terrainKey = TERRAIN_KEYS[env.terrain]
   const preBattle = input.preBattle ?? synthesizeSinglePreBattleStats(
@@ -156,7 +177,9 @@ export function estimateDamage(input: {
   const ignoreDef = Math.min(effect.IgnoreDef?.[pending.skillLevel - 1] ?? effect.IgnoreDef?.at(-1) ?? 10000, 10000 - (a.$IgnoreDefense ?? 0))
   if (!Number.isFinite(ignoreDef) || ignoreDef < 0 || ignoreDef > 10000) return { status: 'unsupported', reasons: ['无效的防御无视倍率'] }
   const penetration = resolveCombatStat(preBattle.tuples.DefensePenetration, 'DefensePenetration', a)
-  const defense = Math.max(0, (enemyStat(enemy.defense, 'DefensePower', b) - penetration) * ignoreDef / 10000)
+  const baseDefense = crab ? crab.defense : enemy.defense
+  const rawDefense = enemyStat(baseDefense, 'DefensePower', b) * (crab ? crab.defenseMultiplier : 1)
+  const defense = Math.max(0, (rawDefense - penetration) * ignoreDef / 10000)
   const crit = Math.max(0, resolveCombatStat(preBattle.tuples.CriticalPoint, 'CriticalPoint', a) - enemyStat(enemy.criticalResistance, 'CriticalChanceResistPoint', b))
   const critRule = effect.Type === 'DamageDebuff' ? 'Never' : a.$GuaranteedCritical ? 'Always' : effect.CriticalCheck ?? 'Check'
   const criticalChance = critRule === 'Always' ? 1 : critRule === 'Never' ? 0 : crit / (crit + 2000 / 3)
@@ -192,6 +215,10 @@ export function estimateDamage(input: {
             : 'Other')
   if (!['Ex', 'Basic', 'Other'].includes(kind)) return { status: 'unsupported', reasons: ['未知技能增伤类型'] }
   const normalizedHitWeights = hitWeights.map(weight => weight / 10000)
+  const isWeak = WEAK[student.BulletType] === effectiveArmor
+  const crabDamageMultiplier = crab
+    ? crab.damageTaken * (kind === 'Ex' ? crab.exMultiplier : 1) * (isWeak ? crab.weakMultiplier : 1)
+    : 1
   const f: DamageFactors = {
     attack,
     scale: scale / 10000,
@@ -200,7 +227,7 @@ export function estimateDamage(input: {
     bulletType: student.BulletType,
     defense,
     defenseMultiplier: 1 / (1 + defense * 0.0006),
-    armorMultiplier: armor! + (WEAK[student.BulletType] === env.armorType ? (a[`Enhance${student.BulletType}Rate_Base`] ?? 0) / 10000 : 0),
+    armorMultiplier: armor! + (isWeak ? (a[`Enhance${student.BulletType}Rate_Base`] ?? 0) / 10000 : 0),
     terrainMultiplier: 0.8 + terrain! * 0.1,
     levelMultiplier: clamp(1 - (enemy.level - preBattle.level) * 0.02, 0.4, 1),
     criticalChance,
@@ -211,7 +238,7 @@ export function estimateDamage(input: {
     damageMultiplier: (resolveCombatStat([10000, 0, 1, 0], 'DamageRatio2', a) / 10000)
       * Math.max(0, 1 - (b.DamagedRatio2_Coefficient ?? 0) / 10000)
       * (kind === 'Other' ? 1 : resolveCombatStat([10000, 0, 1, 0], kind === 'Ex' ? 'EnhanceExDamageRate' : 'EnhanceBasicsDamageRate', a) / 10000)
-      * enemy.damageMultiplier * extraMultiplier,
+      * enemy.damageMultiplier * extraMultiplier * crabDamageMultiplier,
   }
   const numericChecks = [
     f.attack, f.scale, f.hitWeight, f.defense, f.defenseMultiplier, f.armorMultiplier,

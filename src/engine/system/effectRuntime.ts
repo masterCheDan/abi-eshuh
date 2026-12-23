@@ -1,12 +1,16 @@
 import type { SkillEffect } from '../../types/student'
-import type { EffectAuditRecord, EffectLedgerEntry, SkillRef, SummonInstance } from '../model/types'
+import type { CrabPart } from '../../domain/oilCrab'
+import type { EffectAuditRecord, EffectLedgerEntry, SchedulingDiagnostic, SkillRef, SummonInstance } from '../model/types'
 import { rules } from '../../domain/rules/GameRules'
+import type { CrabAction } from './oilCrabRuntime'
 
 export type EffectTargetId = number | string
 
 export interface ActiveEffect {
   id: number
   targetId: EffectTargetId
+  /** 多部位 Boss 局部隔离效果的所属部位；共享效果（如属性减益）为 undefined。 */
+  part?: CrabPart
   sourceId: number
   skillRef: SkillRef
   effect: SkillEffect
@@ -19,6 +23,7 @@ export interface ActiveEffect {
 
 export interface ActiveDamageDebuff {
   targetId: EffectTargetId
+  part?: CrabPart
   sourceId: number
   skillRef: SkillRef
   key: string
@@ -41,6 +46,9 @@ export interface PendingEffect {
   valueRow: number
   isTick?: boolean
   damageTimingUnverified?: boolean
+  /** 油桶蟹动作类别（EX/NS/AA）及 DoT 跳数锁定的受击部位。 */
+  crabAction?: CrabAction
+  crabPart?: CrabPart
 }
 
 export interface PendingSummon {
@@ -75,6 +83,7 @@ export interface EffectRuntimeState {
   nextId: number
   audit: EffectAuditRecord[]
   ledger: EffectLedgerEntry[]
+  diagnostics: SchedulingDiagnostic[]
 }
 
 export function effectAmount(effect: SkillEffect, level: number, valueRow: number): number {

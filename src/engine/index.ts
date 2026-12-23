@@ -57,6 +57,7 @@ export { applyCostModifier, costModifierAtFrame, effectiveCostAtFrame } from './
 export type { CostModifier, CostChangeValueType } from './system/costModifier'
 
 // Simulation Engine
+export type { CrabConfig, CrabPart } from '../domain/oilCrab'
 export { SimulationEngine } from './core/simulationEngine'
 
 // Bridge (Engine ↔ Store)

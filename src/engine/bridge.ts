@@ -84,8 +84,9 @@ export function buildBattleEnv(
   armorType = 'LightArmor',
   terrain = 0,
   maxFrame = 5400,
+  oilCrab?: BattleEnv['oilCrab'],
 ): BattleEnv {
-  return { bossId, difficulty, armorType, terrain, maxFrame }
+  return oilCrab ? { bossId, difficulty, armorType, terrain, maxFrame, oilCrab } : { bossId, difficulty, armorType, terrain, maxFrame }
 }
 
 // ═══════════════════════════════════════════════════
@@ -95,6 +96,7 @@ export function buildBattleEnv(
 /** 一键运行所需的完整纯输入。 */
 export interface RunSimulationInput {
   damage?: BattleEnv['damage']
+  oilCrab?: BattleEnv['oilCrab']
   nsScheduling?: import('./model/types').NsSchedulingConfig
   maxFrame?: number
   lanes: StudentLane[]
@@ -128,7 +130,7 @@ export function runSimulation(input: RunSimulationInput) {
   } = input
 
   const engine = new SimulationEngine()
-  const env = buildBattleEnv(bossId, difficulty, armorType, terrain, maxFrame)
+  const env = buildBattleEnv(bossId, difficulty, armorType, terrain, maxFrame, input.oilCrab)
   if (input.damage) env.damage = input.damage
   const formation = buildFormation(lanes, deckOrder, slotLevels)
 

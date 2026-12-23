@@ -9,6 +9,7 @@ import type { ValueRowRule } from '../../domain/rules/GameRules'
 import { resolveSummonRefs } from './summonTargets'
 import type { EffectExecutor } from './EffectExecutor'
 import type { EffectRuntimeState, EffectTargetId, PendingEffect, PendingSummon } from './effectRuntime'
+import type { CrabAction } from './oilCrabRuntime'
 import type { ResolvedSkill } from './SkillResolver'
 
 export class EffectScheduler {
@@ -80,7 +81,7 @@ export class EffectScheduler {
     }
   }
 
-  schedule(intent: Intent, skill: ResolvedSkill, frame: number, runtimes: Map<number, StudentRuntimeState>, actionId?: string): void {
+  schedule(intent: Intent, skill: ResolvedSkill, frame: number, runtimes: Map<number, StudentRuntimeState>, actionId?: string, crabAction?: CrabAction): void {
     // 按次数选行的规则：一次施放只递增一次计数，本施放内所有效果共用同一行。
     const castCountRow = this.nextCastCountRow(intent.issuerId, skill)
     const casterSlot = this.formation.slots.indexOf(intent.issuerId)
@@ -92,7 +93,7 @@ export class EffectScheduler {
         // 才能建立可寻址的召唤物实例；其余仍作为普通效果进入审计。
         if (effect.SummonId == null) {
           const targetIds = this.resolveTargets(effect, intent)
-          const pendingEffect: PendingEffect = { actionId, frame: frame + (effect.ApplyFrame ?? 0), issuerId: intent.issuerId, skillRef: skill.ref, effectIndex, effect, targetIds, conditionEndFrame: intent.trigger?.conditionEndFrame, skillLevel: skill.level, valueRow: 0 }
+          const pendingEffect: PendingEffect = { actionId, frame: frame + (effect.ApplyFrame ?? 0), issuerId: intent.issuerId, skillRef: skill.ref, effectIndex, effect, targetIds, conditionEndFrame: intent.trigger?.conditionEndFrame, skillLevel: skill.level, valueRow: 0, ...(crabAction ? { crabAction } : {}) }
           this.diagnoseInterruption(pendingEffect)
           if (pendingEffect.frame <= frame) this.executor.apply(pendingEffect, frame, runtimes)
           else this.pending.push(pendingEffect)
@@ -119,7 +120,7 @@ export class EffectScheduler {
       }
       const targetIds = this.resolveTargets(effect, intent, effectIndex)
       const valueRowByTarget = this.resolveValueRowByTarget(intent.issuerId, skill.ref, effect, targetIds)
-      const pendingEffect: PendingEffect = { actionId, frame: frame + (effect.ApplyFrame ?? 0), issuerId: intent.issuerId, skillRef: skill.ref, effectIndex, effect, targetIds, valueRowByTarget, conditionEndFrame: intent.trigger?.conditionEndFrame, skillLevel: skill.level, valueRow }
+      const pendingEffect: PendingEffect = { actionId, frame: frame + (effect.ApplyFrame ?? 0), issuerId: intent.issuerId, skillRef: skill.ref, effectIndex, effect, targetIds, valueRowByTarget, conditionEndFrame: intent.trigger?.conditionEndFrame, skillLevel: skill.level, valueRow, ...(crabAction ? { crabAction } : {}) }
       this.diagnoseInterruption(pendingEffect)
       if (pendingEffect.frame <= frame) this.executor.apply(pendingEffect, frame, runtimes)
       else this.pending.push(pendingEffect)

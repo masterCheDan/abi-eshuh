@@ -3,8 +3,10 @@
  * Buff 覆盖/叠层、Cost 相关查询等全部运行期效果操作。
  */
 import type { Student, SkillEffect } from '../../types/student'
+import type { CrabPart } from '../../domain/oilCrab'
 import type { BattleEnv, EffectAuditRecord, EffectLedgerEntry, Formation, SkillRef, StudentRuntimeState, SummonInstance } from '../model/types'
 import { estimateDamage, snapshotDamageStats } from './damageEstimation'
+import { crabActionForSkill, isOilCrabEnv, resolveOilCrabState, type CrabState } from './oilCrabRuntime'
 import { computeSquadPreBattleStats, type PreBattleStudentStats, type SlotRankInput } from '../../domain/characterStats'
 import { rules } from '../../domain/rules/GameRules'
 import type { DynamicDamageRule } from '../../domain/rules/GameRules'
@@ -49,6 +51,7 @@ export class EffectExecutor {
   protected readonly state: EffectRuntimeState
   private readonly env?: BattleEnv
   private readonly preBattleByStudent?: ReadonlyMap<number, PreBattleStudentStats>
+  private lastCrabPhase?: 1 | 2
 
   constructor(
     state: EffectRuntimeState,
@@ -96,6 +99,13 @@ export class EffectExecutor {
   }
 
   advance(frame: number, runtimes: Map<number, StudentRuntimeState>): void {
+    if (isOilCrabEnv(this.env)) {
+      const phase = resolveOilCrabState(this.env, frame, 'AA', 0).phase
+      if (this.lastCrabPhase != null && phase !== this.lastCrabPhase) {
+        this.clearEnemyDebuffs(frame, runtimes)
+      }
+      this.lastCrabPhase = phase
+    }
     this.advanceLayerDecay(frame, runtimes)
     for (let i = this.active.length - 1; i >= 0; i--) {
       const active = this.active[i]
@@ -189,7 +199,7 @@ export class EffectExecutor {
     }
   }
 
-  getRegenDelta(baseRegen: number): number {
+  getRegenDelta(baseRegen: number, frame?: number): number {
     let flat = 0
     let coefficient = 0
     const seen = new Set<string>()
@@ -204,6 +214,9 @@ export class EffectExecutor {
         seen.add(key)
         coefficient += a.amount * a.stacks
       }
+    }
+    if (isOilCrabEnv(this.env) && frame != null && resolveOilCrabState(this.env, frame, 'AA', 0).groggy) {
+      coefficient += 10000
     }
     return flat + (baseRegen + flat) * coefficient / 10000
   }
@@ -336,7 +349,36 @@ export class EffectExecutor {
       const runtime = [...runtimes.values()].find(r => r.studentId === targetId)
       const key = effectKey(effect)
       const valueRow = pending.valueRowByTarget?.get(targetId) ?? pending.valueRow
-      if (handler === 'effect.dispel') { this.dispel(targetId, frame, runtimes, pending); continue }
+      const crabAction = pending.crabAction ?? crabActionForSkill(pending.skillRef)
+      const crab = targetId === -1 && isOilCrabEnv(this.env)
+        ? resolveOilCrabState(this.env, frame, crabAction, pending.issuerId, pending.isTick ? pending.crabPart : undefined)
+        : undefined
+      if (crab?.blocked) {
+        this.state.diagnostics.push({
+          studentId: pending.issuerId,
+          frame,
+          actionId: pending.actionId,
+          code: 'OIL_CRAB_TARGET_BLOCKED',
+          path: `${pending.issuerId}:${pending.skillRef.kind}.Effects[${pending.effectIndex}]`,
+          message: crab.blocked,
+        })
+        if (handler === 'effect.ledger') {
+          const value = this.damageValue(pending, targetId, runtimes)
+          this.recordLedger(frame, pending, targetId, effect, value, `blocked:${crab.blocked}`, crab)
+        }
+        this.audit.push({
+          frame,
+          issuerId: pending.issuerId,
+          targetIds: [targetId],
+          skillRef: pending.skillRef,
+          effectIndex: pending.effectIndex,
+          effectType: effect.Type,
+          action: 'rejected',
+          detail: `oil_crab_blocked:${crab.part}:${crab.blocked}`,
+        })
+        continue
+      }
+      if (handler === 'effect.dispel') { this.dispel(targetId, frame, runtimes, pending, crab?.part); continue }
       if (effect.Type === 'Special' && key === 'CostOverload' && !this.isFormationFull()) {
         this.audit.push({
           frame,
@@ -352,18 +394,35 @@ export class EffectExecutor {
       }
       if (handler === 'effect.ledger') {
         const value = this.damageValue(pending, targetId, runtimes)
-        this.recordLedger(frame, pending, targetId, effect, value, effect.Type === 'DamageDebuff' || effect.Type === 'Regen' ? 'tick' : undefined)
+        this.recordLedger(frame, pending, targetId, effect, value, effect.Type === 'DamageDebuff' || effect.Type === 'Regen' ? 'tick' : undefined, crab)
         const duration = durationToFrames(configuredDuration(effect, key), pending.conditionEndFrame, frame)
         if ((effect.Type === 'Regen' || effect.Type === 'DamageDebuff') && effect.Period && duration && duration > 0) {
           for (let tick = frame + Math.ceil(effect.Period * 30 / 1000); tick <= frame + duration; tick += Math.ceil(effect.Period * 30 / 1000)) {
-            this.pending.push({ ...pending, frame: tick, targetIds: [targetId], valueRowByTarget: pending.valueRowByTarget ? new Map([[targetId, valueRow]]) : undefined, isTick: true, effect: { ...effect, Type: effect.Type === 'Regen' ? 'Regen' : 'DamageDebuff', Period: undefined, Duration: undefined } })
+            this.pending.push({
+              ...pending,
+              frame: tick,
+              targetIds: [targetId],
+              valueRowByTarget: pending.valueRowByTarget ? new Map([[targetId, valueRow]]) : undefined,
+              isTick: true,
+              ...(crab ? { crabAction, crabPart: crab.part } : {}),
+              effect: { ...effect, Type: effect.Type === 'Regen' ? 'Regen' : 'DamageDebuff', Period: undefined, Duration: undefined },
+            })
           }
         }
         const expiresAt = duration == null ? pending.conditionEndFrame : frame + duration
         if (effect.Type === 'DamageDebuff' && !pending.isTick && (expiresAt == null || expiresAt > frame)) {
-          const entry = { targetId, sourceId: pending.issuerId, skillRef: pending.skillRef, key, icon: effect.Icon, expiresAt }
+          const entry = {
+            targetId,
+            ...(crab ? { part: crab.part } : {}),
+            sourceId: pending.issuerId,
+            skillRef: pending.skillRef,
+            key,
+            icon: effect.Icon,
+            expiresAt,
+          }
           const existing = this.state.activeDamageDebuffs.findIndex(item =>
             item.targetId === targetId
+            && item.part === crab?.part
             && item.sourceId === pending.issuerId
             && item.skillRef.kind === pending.skillRef.kind
             && item.key === key
@@ -399,16 +458,18 @@ export class EffectExecutor {
         if (duration != null) return frame + duration
         return pending.conditionEndFrame
       })()
+      // 油桶蟹多部位规则：属性减益（Buff）在各部位间共享不重复；其他（如 CC、集中炮火、特殊标记）按部位隔离。
+      const effectPart: CrabPart | undefined = crab && effect.Type !== 'Buff' ? crab.part : undefined
       // All EX Cost reductions share one non-stacking channel in game data.
       const sameChannel = effect.Type === 'CostChange'
         ? this.active.find(a => a.targetId === targetId && a.effect.Type === 'CostChange')
         : effect.Channel == null
           ? undefined
-          : this.active.find(a => a.targetId === targetId && a.effect.Channel === effect.Channel)
+          : this.active.find(a => a.targetId === targetId && a.part === effectPart && a.effect.Channel === effect.Channel)
       // A stackable passive refreshes its own channel. An unrelated source on
       // that channel is still replaced and must never inherit its stack count.
       const isSs = pending.skillRef.kind === 'extra_passive'
-      const sameStack = effect.StackSame ? this.active.find(a => a.targetId === targetId && a.key === key && a.effect.Type === effect.Type
+      const sameStack = effect.StackSame ? this.active.find(a => a.targetId === targetId && a.part === effectPart && a.key === key && a.effect.Type === effect.Type
         && (isSs ? a.sourceId === pending.issuerId && a.skillRef.kind === 'extra_passive' && a.effect.Channel === effect.Channel
           : a !== sameChannel && a.skillRef.kind !== 'extra_passive')) : undefined
       if (sameChannel && sameChannel !== sameStack) this.removeActive(this.active.indexOf(sameChannel), frame, runtimes, 'replaced')
@@ -426,7 +487,7 @@ export class EffectExecutor {
         this.audit.push({ frame, issuerId: pending.issuerId, targetIds: [targetId], skillRef: pending.skillRef, effectIndex: pending.effectIndex, effectType: effect.Type, action: 'applied', detail: `${key} x${sameStack.stacks}`, effectId: sameStack.id, stat: effect.Stat, value: sameStack.amount * sameStack.stacks, valueType: effect.Type === 'CostChange' ? normalizeCostChangeValueType(effect.ValueType) : undefined, uses: effect.Type === 'CostChange' ? sameStack.uses : undefined, expiresAt: sameStack.expiresAt })
         continue
       }
-      const active: ActiveEffect = { id: this.state.nextId++, targetId, sourceId: pending.issuerId, skillRef: pending.skillRef, effect, key, expiresAt, uses: effect.Uses ?? (effect.Type === 'CostChange' ? 1 : Number.POSITIVE_INFINITY), stacks: 1, amount }
+      const active: ActiveEffect = { id: this.state.nextId++, targetId, ...(effectPart ? { part: effectPart } : {}), sourceId: pending.issuerId, skillRef: pending.skillRef, effect, key, expiresAt, uses: effect.Uses ?? (effect.Type === 'CostChange' ? 1 : Number.POSITIVE_INFINITY), stacks: 1, amount }
       this.active.push(active)
       if (runtime) this.applyRuntimeEffect(runtime, active, frame, runtimes)
       this.audit.push({ frame, issuerId: pending.issuerId, targetIds: [targetId], skillRef: pending.skillRef, effectIndex: pending.effectIndex, effectType: effect.Type, action: 'applied', detail: `${key}=${active.amount}`, effectId: active.id, stat: effect.Stat, value: active.amount, valueType: effect.Type === 'CostChange' ? normalizeCostChangeValueType(effect.ValueType) : undefined, uses: effect.Type === 'CostChange' ? active.uses : undefined, expiresAt })
@@ -585,13 +646,30 @@ export class EffectExecutor {
     }
   }
 
-  private dispel(targetId: EffectTargetId, frame: number, runtimes: Map<number, StudentRuntimeState>, pending: PendingEffect): void {
+  private clearEnemyDebuffs(frame: number, runtimes: Map<number, StudentRuntimeState>): void {
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      if (this.active[i]?.targetId === -1) this.removeActive(i, frame, runtimes, 'dispelled')
+    }
+    for (let i = this.state.activeDamageDebuffs.length - 1; i >= 0; i--) {
+      if (this.state.activeDamageDebuffs[i]?.targetId === -1) this.state.activeDamageDebuffs.splice(i, 1)
+    }
+    for (let i = this.pending.length - 1; i >= 0; i--) {
+      const item = this.pending[i]
+      if (!item?.isTick) continue
+      const remaining = item.targetIds.filter(id => id !== -1)
+      if (remaining.length === 0) this.pending.splice(i, 1)
+      else if (remaining.length !== item.targetIds.length) item.targetIds = remaining
+    }
+  }
+
+  private dispel(targetId: EffectTargetId, frame: number, runtimes: Map<number, StudentRuntimeState>, pending: PendingEffect, part?: CrabPart): void {
     const removable = new Set(rules.mechanics.dispelDefault)
     const cap = pending.issuerId === 20058 && pending.skillRef.kind === 'ex' ? Math.ceil(pending.skillLevel / 2) : Infinity
     let removed = 0
     for (let i = this.active.length - 1; i >= 0 && removed < cap; i--) {
       const active = this.active[i]
       if (active?.targetId !== targetId || !removable.has(active.effect.Type)) continue
+      if (part != null && active.part != null && active.part !== part) continue
       if (cap !== Infinity && active.effect.Type === 'Buff' && active.amount >= 0) continue
       this.removeActive(i, frame, runtimes, 'dispelled')
       removed++
@@ -605,11 +683,12 @@ export class EffectExecutor {
       && this.formation.slots.slice(0, required).every(studentId => studentId != null)
   }
 
-  private recordLedger(frame: number, pending: PendingEffect, targetId: EffectTargetId, effect: SkillEffect, value: number, detail?: string): void {
+  private recordLedger(frame: number, pending: PendingEffect, targetId: EffectTargetId, effect: SkillEffect, value: number, detail?: string, crab?: CrabState): void {
     const type = effect.Type as EffectLedgerEntry['effectType']
     const entry: EffectLedgerEntry = {
       ...(pending.actionId != null ? { actionId: pending.actionId } : {}),
       effectIndex: pending.effectIndex,
+      ...(crab ? { crabPart: crab.part } : {}),
       frame,
       issuerId: pending.issuerId,
       targetId,
@@ -629,8 +708,9 @@ export class EffectExecutor {
           pending,
           scale: value,
           attackerBuffs: snapshotDamageStats(this.active, pending.issuerId),
-          enemyBuffs: snapshotDamageStats(this.active, -1),
+          enemyBuffs: snapshotDamageStats(this.active, -1, crab?.part),
           preBattle: this.preBattleByStudent?.get(pending.issuerId),
+          crab,
         })
     }
     this.ledger.push(entry)

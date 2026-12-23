@@ -47,6 +47,7 @@ import { ActionSystem } from '../system/ActionSystem'
 import { NsScheduler } from '../system/NsScheduler'
 import { SsScheduler } from '../system/SsScheduler'
 import { isDamageConfig } from '../../domain/damage'
+import { isOilCrabEnv, resolveOilCrabState } from '../system/oilCrabRuntime'
 
 // Unconditional reloads only. The passive charge counter handles 10102.
 const instantReloadEx = new Set([10013, 10044, 10049, 10093, 10094, 10099, 10130, 10136, 10140, 10150, 13008, 16004, 16020])
@@ -280,7 +281,7 @@ export class SimulationEngine {
     state.ssScheduler.observeActions(state.actions.events, state.actions.records, frame)
     state.ssScheduler.tick(frame)
     const costBeforeRegen = state.cost.availableCost
-    state.cost.advance(baseRegen + state.effects.getRegenDelta(baseRegen))
+    state.cost.advance(baseRegen + state.effects.getRegenDelta(baseRegen, frame))
     if (costBeforeRegen < 0 && state.cost.availableCost >= 0 && debt.current) {
       state.effects.recordCostDebtRepaid(debt.current.studentId, debt.current.skillRef, frame)
       debt.current = null
@@ -394,7 +395,8 @@ export class SimulationEngine {
       }
       if (generatedNs) {
         const active = student.Id === 20060 && state.cards.markerActive(executionSlot)
-        skill.effects = state.nsScheduler.onCast(executionSlot, state.runtimes, skill.effects, state.effects.enemyDebuffCount(), active)
+        const crabPart = isOilCrabEnv(this.env) ? resolveOilCrabState(this.env, frame, 'NS', student.Id).part : undefined
+        skill.effects = state.nsScheduler.onCast(executionSlot, state.runtimes, skill.effects, state.effects.enemyDebuffCount(crabPart), active)
       }
       if (ref.kind === 'ex' && (student.Id === 10130 || student.Id === 10136 || student.Id === 16020)) {
         skill.effects = skill.effects.map(effect => effect.Key === 'Buff_FormConversion'

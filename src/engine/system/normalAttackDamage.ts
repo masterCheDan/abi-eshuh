@@ -9,10 +9,11 @@
  */
 import type { NormalAttack, NormalAttackEffect, Student } from '../../types/student'
 import type { PreBattleStudentStats } from '../../domain/characterStats'
-import type { BattleEnv, EffectLedgerEntry, Formation, StudentRuntimeState } from '../model/types'
+import type { BattleEnv, EffectLedgerEntry, Formation, SchedulingDiagnostic, StudentRuntimeState } from '../model/types'
 import { StudentState } from '../model/types'
 import type { ActiveEffect, PendingEffect } from './effectRuntime'
 import { estimateDamage, resolveCombatStat, snapshotDamageStats } from './damageEstimation'
+import { isOilCrabEnv, resolveOilCrabState } from './oilCrabRuntime'
 
 type AaPhase = 'enter' | 'attack_windup' | 'attack_follow' | 'delay' | 'reload'
 
@@ -35,6 +36,7 @@ interface AaSlotState {
   ignoreDelayUsed: number
   attackNumber: number
   reloadEnhancedReady: boolean
+  lastBlockedKey?: string
 }
 
 export interface AttackCompletion {
@@ -107,6 +109,7 @@ export class NormalAttackDamageTracker {
   private readonly env: BattleEnv
   private readonly active: readonly ActiveEffect[]
   private readonly preBattleByStudent?: ReadonlyMap<number, PreBattleStudentStats>
+  private readonly diagnostics?: SchedulingDiagnostic[]
   private enhancedBullet: boolean
   private reloadEnhanced: boolean
 
@@ -117,6 +120,7 @@ export class NormalAttackDamageTracker {
     active: readonly ActiveEffect[]
     castCounts?: ReadonlyMap<string, number>
     preBattleByStudent?: ReadonlyMap<number, PreBattleStudentStats>
+    diagnostics?: SchedulingDiagnostic[]
     enhancedBullet?: boolean
     reloadEnhanced?: boolean
   }) {
@@ -125,6 +129,7 @@ export class NormalAttackDamageTracker {
     this.env = input.env
     this.active = input.active
     this.preBattleByStudent = input.preBattleByStudent
+    this.diagnostics = input.diagnostics
     this.enhancedBullet = input.enhancedBullet === true
     this.reloadEnhanced = input.reloadEnhanced === true
 
@@ -248,7 +253,11 @@ export class NormalAttackDamageTracker {
       const branch = selectNormalBranch(student, buffs)
       if (!branch) break
       const frames = branch.Frames
-      const attackSpeed = Math.min(30000, Math.max(2000, resolveCombatStat([10000, 0, 1, 0], 'AttackSpeed', buffs)))
+      const drumSpeedBonus = isOilCrabEnv(this.env) && resolveOilCrabState(this.env, frame, 'AA', student.Id).drumBuff ? 2500 : 0
+      const speedBuffs = drumSpeedBonus
+        ? { ...buffs, AttackSpeed_Coefficient: (buffs.AttackSpeed_Coefficient ?? 0) + drumSpeedBonus }
+        : buffs
+      const attackSpeed = Math.min(30000, Math.max(2000, resolveCombatStat([10000, 0, 1, 0], 'AttackSpeed', speedBuffs)))
       const speedMod = branch.FixedFrameRate || (student.Id === 10136 && buffs.$FormChange) ? 1 : 10000 / attackSpeed
       const maxAmmo = Math.max(ammoCost, resolveCombatStat([Math.max(ammoCost, student.Ammo || ammoCost), 0, 1, 0], 'AmmoCount', buffs))
 
@@ -348,7 +357,38 @@ export class NormalAttackDamageTracker {
     const effects = enhanced ? student.Skills.EP.Effects : branch.Effects ?? []
     if (effects.length === 0) return
 
-    const enemyBuffs = snapshotDamageStats(this.active, -1)
+    const crab = isOilCrabEnv(this.env) ? resolveOilCrabState(this.env, frame, 'AA', student.Id) : undefined
+    if (crab?.blocked) {
+      const blockedKey = `${crab.part}:${crab.blocked}`
+      if (aa.lastBlockedKey !== blockedKey) {
+        aa.lastBlockedKey = blockedKey
+        this.diagnostics?.push({
+          studentId: student.Id,
+          frame,
+          code: 'OIL_CRAB_TARGET_BLOCKED',
+          path: `${student.Id}:normal_attack`,
+          message: crab.blocked,
+        })
+      }
+      this.ledger.push({
+        frame,
+        issuerId: student.Id,
+        targetId: -1,
+        crabPart: crab.part,
+        skillRef: { kind: enhanced ? 'extra_passive' : 'public' },
+        sourceKind: 'normal_attack',
+        effectType: 'Damage',
+        effectIndex: 0,
+        value: 0,
+        hits: 1,
+        detail: `AA#${aa.shotIndex}:blocked:${crab.blocked}`,
+        damage: { status: 'unsupported', reasons: [crab.blocked] },
+      })
+      return
+    }
+    aa.lastBlockedKey = undefined
+
+    const enemyBuffs = snapshotDamageStats(this.active, -1, crab?.part)
     const preBattle = this.preBattleByStudent?.get(student.Id)
     const level = enhanced ? this.formation.passiveSkillLevels?.[aa.slotIndex] ?? 10
       : this.formation.skillLevels?.[aa.slotIndex] ?? 5
@@ -383,11 +423,13 @@ export class NormalAttackDamageTracker {
         enemyBuffs,
         preBattle,
         isNormalAttack: true,
+        crab,
       })
       this.ledger.push({
         frame,
         issuerId: student.Id,
         targetId: -1,
+        ...(crab ? { crabPart: crab.part } : {}),
         skillRef: pending.skillRef,
         sourceKind: 'normal_attack',
         effectType: 'Damage',

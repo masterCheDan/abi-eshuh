@@ -6,6 +6,7 @@ import type { Student } from '../../types/student'
 import type { BattleEnv, Formation, Intent, SkillRef, StudentRuntimeState } from '../model/types'
 import type { EffectTargetId } from './effectRuntime'
 import { rules } from '../../domain/rules/GameRules'
+import { crabActionForSkill, isOilCrabEnv, resolveOilCrabState } from './oilCrabRuntime'
 import type { ResolvedSkill } from './SkillResolver'
 
 export interface ValidatorState {
@@ -90,7 +91,7 @@ export class SkillValidator {
     let firstSkillLevelFailure: string | null = null
     for (const effect of skill.effects) {
       if (!effect.Condition) continue
-      const failure = this.validateCondition(effect.Condition, caster, selectedTargets, skill, active)
+      const failure = this.validateCondition(effect.Condition, caster, selectedTargets, skill, active, intent.frame + (effect.ApplyFrame ?? 0))
       if ((effect.Condition as { Type?: string }).Type === 'SkillLevel') {
         skillLevelCount++
         if (!failure) skillLevelMatched++
@@ -134,6 +135,7 @@ export class SkillValidator {
     targetIds: EffectTargetId[],
     skill: ResolvedSkill,
     active: ValidatorState['active'],
+    frame: number,
   ): string | null {
     if (!condition || typeof condition !== 'object') return null
     const c = condition as { Type?: string; Parameter?: string; Operand?: string; Value?: unknown }
@@ -152,7 +154,10 @@ export class SkillValidator {
     }
     if (c.Type === 'TargetProp') {
       const id = targetIds.find((target): target is number => typeof target === 'number' && target !== -1)
-      const source = id == null ? { ArmorType: this.env.armorType } : this.students.get(id)
+      const armorType = id == null && isOilCrabEnv(this.env)
+        ? resolveOilCrabState(this.env, frame, crabActionForSkill(skill.ref), runtime.studentId).armor
+        : this.env.armorType
+      const source = id == null ? { ArmorType: armorType } : this.students.get(id)
       if (!source || !c.Parameter || !(c.Parameter in source)) return null
       const equal = (source as Record<string, unknown>)[c.Parameter] === c.Value
       return (c.Operand === 'NotEqual' ? !equal : equal) ? null : `TargetProp ${c.Parameter} condition not met`

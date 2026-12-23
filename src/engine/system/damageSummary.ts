@@ -1,6 +1,7 @@
 import type { Student } from '../../types/student'
 import type { DamageScopeMode, DamageTimeWindowConfig } from '../../domain/damage'
 import { FPS } from '../../domain/damage'
+import { OIL_CRAB_PART_ARMOR } from '../../domain/oilCrab'
 import type { EffectLedgerEntry } from '../model/types'
 
 /** 护甲类型 → 积攒失衡计量条（Groggy Gauge）所需的同色克制攻击属性 */
@@ -107,12 +108,14 @@ export function filterDamageEntries(input: {
   let excludedByWeakType = 0
   const entries = weakTypeOnly
     ? inWindow.filter(entry => {
-      if (!requiredBulletType) {
+      const entryArmor = entry.crabPart ? OIL_CRAB_PART_ARMOR[entry.crabPart] : input.armorType
+      const entryRequiredBullet = entryArmor ? (GROGGY_BULLET_BY_ARMOR[entryArmor] ?? null) : null
+      if (!entryRequiredBullet) {
         excludedByWeakType++
         return false
       }
       const bullet = lookupStudentBullet(entry, input.students)
-      if (bullet === requiredBulletType) return true
+      if (bullet === entryRequiredBullet) return true
       excludedByWeakType++
       return false
     })
