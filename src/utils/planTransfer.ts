@@ -12,9 +12,11 @@ import { isDamageConfig, type DamageConfig } from '../domain/damage'
 import {
   getBossDifficultyCatalog,
   inferSkillInteractions,
+  isHarunaNewYearEx,
   migrateLegacySnapshotToV8,
   resolvePhaseAtFrame,
   resolveSkillMaxTotalHits,
+  validateHarunaNySplashIndices,
   validateSnapshotV8,
   validateTargetGroups,
   type MultiTargetTimelineSnapshotV8,
@@ -78,6 +80,7 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
       targetInteraction?: SkillInteractionKind
       targetSelectionStatus?: 'resolved' | 'pending_selection'
       targetSelectionReason?: string
+      shotSplashIndices?: number[][]
     }>()
     const events = d.skills.map((value, index) => {
       if (!value || typeof value !== 'object') throw new Error('技能事件结构无效')
@@ -95,6 +98,7 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
             ? { targetSelectionStatus: e.targetSelectionStatus }
             : {}),
           ...(typeof e.targetSelectionReason === 'string' ? { targetSelectionReason: e.targetSelectionReason } : {}),
+          ...(Array.isArray(e.shotSplashIndices) ? { shotSplashIndices: e.shotSplashIndices as number[][] } : {}),
         })
       }
       return { ...e, eventId, skillRef: e.skillRef ?? { kind: 'ex' }, targetSlots: e.targetSlots ?? (e.targetSlot == null ? [] : [e.targetSlot]) }
@@ -157,6 +161,7 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
         ...(extras?.targetInteraction ? { targetInteraction: extras.targetInteraction } : {}),
         ...(extras?.targetSelectionStatus ? { targetSelectionStatus: extras.targetSelectionStatus } : {}),
         ...(extras?.targetSelectionReason ? { targetSelectionReason: extras.targetSelectionReason } : {}),
+        ...(extras?.shotSplashIndices ? { shotSplashIndices: structuredClone(extras.shotSplashIndices) } : {}),
       })
     }
 
@@ -216,38 +221,50 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
           const firstErr = check.issues.find((i) => i.severity === 'error')
           throw new Error(firstErr?.message ?? 'v8 多目标配置校验未通过')
         }
-        // 技能级单体上限校验（如 SingleTarget EX 禁止超过 1 个目标）
+        // 技能级上限与晴奈（正月）爆炸波及校验
         for (const lane of lanes) {
           for (const skill of lane.skills) {
-            if (!skill.targetGroups || skill.targetGroups.length === 0) continue
-            const maxTotalHits = resolveSkillMaxTotalHits(
-              lane.student,
-              skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' : skill.type === 'ns' ? 'public' : 'extra_passive' },
-            )
-            if (maxTotalHits === undefined) continue
+            const effRef = skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' as const : skill.type === 'ns' ? 'public' as const : 'extra_passive' as const }
+            if (skill.shotSplashIndices !== undefined && !isHarunaNewYearEx(skill.studentId, effRef)) {
+              throw new Error('仅晴奈（正月）EX 支持逐发爆炸波及覆盖')
+            }
+            if (!skill.targetGroups || skill.targetGroups.length === 0) {
+              if (skill.shotSplashIndices !== undefined) {
+                throw new Error('晴奈（正月）EX 爆炸波及覆盖需要有效的目标分组')
+              }
+              continue
+            }
+            const maxTotalHits = resolveSkillMaxTotalHits(lane.student, effRef)
             const phase = resolvePhaseAtFrame(
               multiTarget.startingPhaseIndex,
               multiTarget.phaseTransitions,
               skill.startFrame,
             )
-            const effRef = skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' as const : skill.type === 'ns' ? 'public' as const : 'extra_passive' as const }
             const resolvedEff = lane.student ? resolveSkill(lane.student, effRef)?.effects : undefined
             const derivedInteractions = resolvedEff ? inferSkillInteractions(resolvedEff) : undefined
-            const skillCheck = validateTargetGroups(
-              parsed.env.bossId,
-              parsed.env.difficulty,
-              phase,
-              skill.targetGroups,
-              {
-                action: skill.type.toUpperCase() as SkillActionKind,
-                interaction: skill.targetInteraction ?? 'attack',
-                ...(derivedInteractions && derivedInteractions.length > 1 ? { interactions: derivedInteractions } : {}),
-                maxTotalHits,
-              },
-            )
-            if (!skillCheck.valid) {
-              const firstErr = skillCheck.issues.find((i) => i.severity === 'error')
-              throw new Error(firstErr?.message ?? '技能目标数量超过单体技能限制')
+            if (maxTotalHits !== undefined || skill.shotSplashIndices !== undefined) {
+              const skillCheck = validateTargetGroups(
+                parsed.env.bossId,
+                parsed.env.difficulty,
+                phase,
+                skill.targetGroups,
+                {
+                  action: skill.type.toUpperCase() as SkillActionKind,
+                  interaction: skill.targetInteraction ?? 'attack',
+                  ...(derivedInteractions && derivedInteractions.length > 1 ? { interactions: derivedInteractions } : {}),
+                  ...(maxTotalHits !== undefined ? { maxTotalHits } : {}),
+                },
+              )
+              if (!skillCheck.valid) {
+                const firstErr = skillCheck.issues.find((i) => i.severity === 'error')
+                throw new Error(firstErr?.message ?? '技能目标数量超过技能限制')
+              }
+              if (skill.shotSplashIndices !== undefined) {
+                const splashCheck = validateHarunaNySplashIndices(skill.shotSplashIndices, skillCheck.totalHits)
+                if (!splashCheck.valid) {
+                  throw new Error(splashCheck.reason ?? '晴奈（正月）EX 爆炸波及配置非法')
+                }
+              }
             }
           }
         }

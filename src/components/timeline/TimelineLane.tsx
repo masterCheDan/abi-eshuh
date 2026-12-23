@@ -402,6 +402,7 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
         if (!check.valid) {
           updateSkillBlock(slotIndex, destIndex, {
             targetGroups: undefined,
+            shotSplashIndices: undefined,
             targetSelectionStatus: 'pending_selection',
             targetSelectionReason: '已跨转场，原目标在当前阶段失效，请点击重选目标',
           })

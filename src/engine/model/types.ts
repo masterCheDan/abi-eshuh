@@ -49,6 +49,8 @@ export interface Intent {
   targetInteraction?: SkillInteractionKind
   /** 未能唯一解析目标时的待指定状态。 */
   targetSelectionStatus?: 'resolved' | 'pending_selection'
+  /** 晴奈（正月）EX 逐发爆炸波及的展开目标序号（5 发）。 */
+  shotSplashIndices?: number[][]
   /** 已在场召唤物的稳定实例 ID。 */
   targetSummonIds?: string[]
   /** 可跨分享码复现的召唤物逻辑引用。 */
@@ -229,6 +231,8 @@ export interface EffectAuditRecord {
 
 export interface EffectLedgerEntry {
   actionId?: string
+  /** 稳定施放 ID（AA 为 aa_{studentId}_f{frame}，技能为对应 intent.id），用于逐次目标覆盖绑定。 */
+  castId?: string
   effectIndex?: number
   damage?: DamageEstimate
   /** 多部位 Boss（如油桶蟹）受击部位。 */
@@ -253,6 +257,8 @@ export interface EffectLedgerEntry {
   damageIncompleteReason?: string
   /** 区分技能账本项与前锋普攻账本项；未填默认 'skill'。 */
   sourceKind?: 'skill' | 'normal_attack'
+  /** 区分直击与独立爆炸溅射（如晴奈正月 EX）。 */
+  damageSubKind?: 'direct' | 'splash'
   frame: number
   issuerId: number
   targetId: number | string

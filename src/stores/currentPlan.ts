@@ -65,6 +65,7 @@ export function currentPlanSnapshot() {
             return {
               ...skill,
               targetGroups: undefined,
+              shotSplashIndices: undefined,
               targetSelectionStatus: 'pending_selection' as const,
               targetSelectionReason: '原目标在当前战斗/阶段已失效，请重选目标',
             }

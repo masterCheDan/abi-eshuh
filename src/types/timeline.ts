@@ -26,6 +26,8 @@ export interface SkillBlock {
   /** 当旧码导入或自动解析无法确定唯一合法目标时标记为 'pending_selection'。 */
   targetSelectionStatus?: 'resolved' | 'pending_selection'
   targetSelectionReason?: string
+  /** 晴奈（正月）EX 逐发爆炸波及的展开目标序号（5 发，每发为 0-based 不重复索引数组）。 */
+  shotSplashIndices?: number[][]
   /** 稳定事件 ID，用于分享码与召唤物目标跨导入复现。 */
   eventId?: string
   /** 可复现的召唤物目标引用（分享码导入时使用）。 */

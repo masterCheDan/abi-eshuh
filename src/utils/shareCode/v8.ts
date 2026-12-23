@@ -59,6 +59,7 @@ export interface ImportEventV8 extends ImportEventV4 {
   targetInteraction?: SkillInteractionKind
   targetSelectionStatus?: 'resolved' | 'pending_selection'
   targetSelectionReason?: string
+  shotSplashIndices?: number[][]
 }
 
 export interface ImportDataV8 extends Omit<ImportDataV6, 'skills'> {
@@ -73,6 +74,7 @@ interface V8EventExtensionWire {
   s?: 'resolved' | 'pending_selection'
   r?: string
   c?: number
+  sp?: number[][]
 }
 
 interface V8ExtensionWire {
@@ -134,6 +136,21 @@ function isValidCrabConfigWire(value: unknown): value is CrabConfig {
       if (!d || typeof d !== 'object' || Array.isArray(d)) return false
       const drum = d as Record<string, unknown>
       if (!isNonNegInt(drum.frame) || !isNonNegInt(drum.stacks) || drum.stacks < 1 || drum.stacks > 5) return false
+    }
+  }
+  return true
+}
+
+function isValidShotSplashWire(value: unknown): value is number[][] {
+  if (!Array.isArray(value) || value.length !== 5) return false
+  for (const row of value) {
+    if (!Array.isArray(row) || row.length === 0) return false
+    const seen = new Set<number>()
+    for (const idx of row) {
+      if (typeof idx !== 'number' || !Number.isSafeInteger(idx) || idx < 0 || seen.has(idx)) {
+        return false
+      }
+      seen.add(idx)
     }
   }
   return true
@@ -235,6 +252,13 @@ export function encodeBytes(
       const code = CRAB_PARTS.indexOf(ev.crabTarget)
       if (code < 0) throw new Error(`Invalid crabTarget: ${String(ev.crabTarget)}`)
       entry.c = code
+      hasFields = true
+    }
+    if (rawSkill?.shotSplashIndices !== undefined && rawSkill.shotSplashIndices.length > 0) {
+      if (!isValidShotSplashWire(rawSkill.shotSplashIndices)) {
+        throw new Error('Invalid shotSplashIndices in skill event')
+      }
+      entry.sp = rawSkill.shotSplashIndices
       hasFields = true
     }
     if (hasFields) evExt.push(entry)
@@ -398,6 +422,10 @@ export function decodeBytes(bytes: Uint8Array): ImportDataV8 | null {
           const part = CRAB_PARTS[item.c]
           if (!isCrabPart(part)) return null
           target.crabTarget = part
+        }
+        if (item.sp !== undefined) {
+          if (!isValidShotSplashWire(item.sp)) return null
+          target.shotSplashIndices = item.sp
         }
       }
     }

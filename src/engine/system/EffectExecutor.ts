@@ -5,11 +5,17 @@
 import type { Student, SkillEffect } from '../../types/student'
 import type { CrabPart } from '../../domain/oilCrab'
 import {
+  buildFiveShotCycle,
   buildPhaseEntityKey,
+  defaultHarunaNySplashIndices,
   filterLockedTargetsByRule,
   findTargetInPhase,
   getPropagationRules,
+  HARUNA_NY_CYCLE_ESTIMATE_WARNING,
+  isHarunaNewYearEx,
+  isMidoriEx,
   resolveOrderedHitEffectRule,
+  type LockedHitTarget,
 } from '../../domain/multiTarget'
 import type { BattleEnv, EffectAuditRecord, EffectLedgerEntry, Formation, SkillRef, StudentRuntimeState, SummonInstance } from '../model/types'
 import { estimateDamage, snapshotDamageStats } from './damageEstimation'
@@ -771,10 +777,12 @@ export class EffectExecutor {
         : 'pending_selection'
       this.ledger.push({
         ...(pending.actionId != null ? { actionId: pending.actionId } : {}),
+        ...(pending.castId != null ? { castId: pending.castId } : {}),
         effectIndex: pending.effectIndex,
         frame,
         issuerId: pending.issuerId,
         targetId,
+        ...(pending.lockedPhaseIndex !== undefined ? { lockedPhaseIndex: pending.lockedPhaseIndex } : {}),
         skillRef: pending.skillRef,
         effectType: type,
         value,
@@ -801,11 +809,18 @@ export class EffectExecutor {
       const orderedRule = resolveOrderedHitEffectRule(pending.issuerId, pending.skillRef, pending.effectIndex, effect)
       const matchedTargets = filterLockedTargetsByRule(pending.lockedTargets, orderedRule.filter)
 
-      for (const locked of matchedTargets) {
+      const pushLockedHit = (opts: {
+        locked: LockedHitTarget
+        hitPending: PendingEffect
+        hitEffect: SkillEffect
+        effectiveScale: number
+        hitOrder: number
+        hitDetail?: string
+        damageSubKind?: 'direct' | 'splash'
+        extraWarning?: string
+      }) => {
+        const { locked, hitPending, hitEffect, effectiveScale, hitOrder, hitDetail, damageSubKind, extraWarning } = opts
         const enemyBuffs = snapshotDamageStats(this.active, -1, undefined, locked.entityKey)
-        const effectiveScale = orderedRule.scaleMultiplier
-          ? value * orderedRule.scaleMultiplier(locked.hitOrder)
-          : value
         const incompleteReason =
           locked.statResolution.status !== 'complete'
             ? `缺少目标面板字段：${locked.statResolution.missingFields.join('、')}`
@@ -819,9 +834,9 @@ export class EffectExecutor {
             ? { status: 'unsupported' as const, reasons: [incompleteReason] }
             : estimateDamage({
                 student,
-                env: this.env,
-                config: this.env.damage,
-                pending,
+                env: this.env!,
+                config: this.env!.damage!,
+                pending: hitPending,
                 scale: effectiveScale,
                 attackerBuffs,
                 enemyBuffs,
@@ -830,8 +845,8 @@ export class EffectExecutor {
                 targetCatalogId: locked.targetId,
               })
         const damage =
-          rawDamage.status === 'estimated' && orderedRule.warning && locked.hitOrder >= 1
-            ? { ...rawDamage, warnings: [...rawDamage.warnings, orderedRule.warning] }
+          rawDamage.status === 'estimated' && extraWarning
+            ? { ...rawDamage, warnings: [...rawDamage.warnings, extraWarning] }
             : rawDamage
 
         const primaryTransfer = locked.transfers[0]
@@ -842,7 +857,7 @@ export class EffectExecutor {
 
         const catalogEntry =
           pending.lockedPhaseIndex !== undefined
-            ? findTargetInPhase(this.env.bossId, this.env.difficulty, pending.lockedPhaseIndex, locked.targetId)
+            ? findTargetInPhase(this.env!.bossId, this.env!.difficulty, pending.lockedPhaseIndex, locked.targetId)
             : undefined
         const sharedPoolId = locked.sharedHpPoolId ?? catalogEntry?.sharedHpPoolId
         const targetContributionRole: EffectLedgerEntry['targetContributionRole'] = sharedPoolId
@@ -853,6 +868,7 @@ export class EffectExecutor {
 
         this.ledger.push({
           ...(pending.actionId != null ? { actionId: pending.actionId } : {}),
+          ...(pending.castId != null ? { castId: pending.castId } : {}),
           effectIndex: pending.effectIndex,
           frame,
           issuerId: pending.issuerId,
@@ -862,16 +878,106 @@ export class EffectExecutor {
           ...(sharedPoolId ? { sharedHpPoolId: sharedPoolId } : {}),
           targetContributionRole,
           lockedPhaseIndex: pending.lockedPhaseIndex,
-          hitOrder: locked.hitOrder,
+          hitOrder,
+          ...(damageSubKind ? { damageSubKind } : {}),
           ...(primaryTransfer ? { transferredToTargetId: primaryTransfer.receiverTargetId } : {}),
           ...(transferredExpected !== undefined ? { transferredExpected } : {}),
           ...(incompleteReason ? { damageIncompleteReason: incompleteReason } : {}),
           skillRef: pending.skillRef,
           effectType: type,
           value,
-          hits: effect.Hits?.length ?? 1,
-          detail,
+          hits: hitEffect.Hits?.length ?? 1,
+          detail: hitDetail,
           damage,
+        })
+      }
+
+      // 晴奈（正月）10057 EX：5 发独立直击（Effects[0]）+ 5 段独立圆形爆炸（Effects[1]），
+      // 严禁重复乘以原始 Hits 数组的 5 倍权重。
+      if (isHarunaNewYearEx(pending.issuerId, pending.skillRef) && type === 'Damage') {
+        const cycle = buildFiveShotCycle(matchedTargets.length)
+        const singleHitEffect: SkillEffect = { ...effect, Hits: [10000] }
+        const singleHitPending: PendingEffect = { ...pending, effect: singleHitEffect }
+        const cycleWarning = matchedTargets.length < 5 ? HARUNA_NY_CYCLE_ESTIMATE_WARNING : undefined
+
+        if (pending.effectIndex === 0) {
+          for (let shotIdx = 0; shotIdx < cycle.length; shotIdx++) {
+            const locked = matchedTargets[cycle[shotIdx]]
+            if (!locked) continue
+            pushLockedHit({
+              locked,
+              hitPending: singleHitPending,
+              hitEffect: singleHitEffect,
+              effectiveScale: value,
+              hitOrder: shotIdx,
+              hitDetail: detail ? `${detail}:direct#${shotIdx + 1}` : `direct#${shotIdx + 1}`,
+              damageSubKind: 'direct',
+              extraWarning: cycleWarning,
+            })
+          }
+          return
+        }
+
+        if (pending.effectIndex === 1) {
+          const splashPlan =
+            pending.shotSplashIndices && pending.shotSplashIndices.length === cycle.length
+              ? pending.shotSplashIndices
+              : defaultHarunaNySplashIndices(matchedTargets.length)
+          for (let shotIdx = 0; shotIdx < splashPlan.length; shotIdx++) {
+            const covered = splashPlan[shotIdx] ?? []
+            for (const targetIdx of covered) {
+              const locked = matchedTargets[targetIdx]
+              if (!locked) continue
+              pushLockedHit({
+                locked,
+                hitPending: singleHitPending,
+                hitEffect: singleHitEffect,
+                effectiveScale: value,
+                hitOrder: shotIdx,
+                hitDetail: detail ? `${detail}:splash#${shotIdx + 1}` : `splash#${shotIdx + 1}`,
+                damageSubKind: 'splash',
+                extraWarning: cycleWarning,
+              })
+            }
+          }
+          return
+        }
+      }
+
+      // 绿 10016 EX：5 发独立直击按输入顺序循环（Effects[0]），不乘以原始 Hits 的 5 倍；
+      // 附加中毒（Effects[1] DamageDebuff）走下方普通分支按去重后的展开个体各自施加 1 份，不因单人 5 发叠 5 层。
+      if (isMidoriEx(pending.issuerId, pending.skillRef) && type === 'Damage' && pending.effectIndex === 0) {
+        const cycle = buildFiveShotCycle(matchedTargets.length)
+        const singleHitEffect: SkillEffect = { ...effect, Hits: [10000] }
+        const singleHitPending: PendingEffect = { ...pending, effect: singleHitEffect }
+        for (let shotIdx = 0; shotIdx < cycle.length; shotIdx++) {
+          const locked = matchedTargets[cycle[shotIdx]]
+          if (!locked) continue
+          pushLockedHit({
+            locked,
+            hitPending: singleHitPending,
+            hitEffect: singleHitEffect,
+            effectiveScale: value,
+            hitOrder: shotIdx,
+            hitDetail: detail ? `${detail}:shot#${shotIdx + 1}` : `shot#${shotIdx + 1}`,
+            damageSubKind: 'direct',
+          })
+        }
+        return
+      }
+
+      for (const locked of matchedTargets) {
+        const effectiveScale = orderedRule.scaleMultiplier
+          ? value * orderedRule.scaleMultiplier(locked.hitOrder)
+          : value
+        pushLockedHit({
+          locked,
+          hitPending: pending,
+          hitEffect: effect,
+          effectiveScale,
+          hitOrder: locked.hitOrder,
+          hitDetail: detail,
+          extraWarning: orderedRule.warning && locked.hitOrder >= 1 ? orderedRule.warning : undefined,
         })
       }
       return

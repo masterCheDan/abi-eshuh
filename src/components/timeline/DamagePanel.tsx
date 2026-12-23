@@ -1502,6 +1502,12 @@ export function DamagePanel() {
                       </div>
                     </div>
                   </div>
+                  {(summary.directShotExpected > 0 || summary.splashExpected > 0) && (
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] px-1" style={{ color: 'var(--text-secondary)' }}>
+                      <span>直击合计：<strong className="font-mono">{format(summary.directShotExpected)}</strong></span>
+                      <span>爆炸溅射合计：<strong className="font-mono">{format(summary.splashExpected)}</strong></span>
+                    </div>
+                  )}
 
                   {summary.byTarget.length > 0 && (
                     <div className="space-y-1.5">
@@ -1657,6 +1663,22 @@ export function DamagePanel() {
                                       : entry.targetContributionRole === 'non_body'
                                         ? '（非本体）'
                                         : ''}
+                                  </span>
+                                )}
+                                {entry.damageSubKind === 'direct' && (
+                                  <span
+                                    className="text-[9px] px-1.5 py-px rounded font-medium"
+                                    style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                                  >
+                                    直击{entry.hitOrder !== undefined ? ` #${entry.hitOrder + 1}` : ''}
+                                  </span>
+                                )}
+                                {entry.damageSubKind === 'splash' && (
+                                  <span
+                                    className="text-[9px] px-1.5 py-px rounded font-medium"
+                                    style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+                                  >
+                                    爆炸{entry.hitOrder !== undefined ? ` #${entry.hitOrder + 1}` : ''}
                                   </span>
                                 )}
                                 {entry.transferredExpected !== undefined && entry.transferredExpected > 0 && (

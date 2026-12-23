@@ -248,6 +248,7 @@ export const useTimelineStore = create<TimelineStore>((set) => ({
               next.targetInteraction = undefined
               next.targetSelectionStatus = undefined
               next.targetSelectionReason = undefined
+              next.shotSplashIndices = undefined
               skillChanged = true
             } else {
               const phase = resolvePhaseAtFrame(startingPhaseIndex, phaseTransitions, next.startFrame)
@@ -263,6 +264,7 @@ export const useTimelineStore = create<TimelineStore>((set) => ({
               })
               if (!check.valid) {
                 next.targetGroups = undefined
+                next.shotSplashIndices = undefined
                 next.targetSelectionStatus = 'pending_selection'
                 next.targetSelectionReason = '切换战斗/难度后原目标已失效，请点击重选目标'
                 skillChanged = true

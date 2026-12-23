@@ -8,6 +8,7 @@ import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
 import {
   findTargetInPhase,
   inferSkillInteractions,
+  isHarunaNewYearEx,
   resolvePhaseAtFrame,
   validateTargetGroups,
   type TargetGroupEntry,
@@ -15,6 +16,7 @@ import {
 import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
 import { OilCrabPartPicker } from '../boss-panel/OilCrabPartPicker'
 import { MultiTargetGroupPicker } from '../boss-panel/MultiTargetGroupPicker'
+import { HarunaNySplashPicker } from '../boss-panel/HarunaNySplashPicker'
 import { inferSkillInteraction, oilCrabTargetIdToPart } from '../boss-panel/multiTargetGroupUtils'
 import { SkillIcon } from './SkillIcon'
 import { useI18n } from '../../i18n'
@@ -46,6 +48,10 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
     scope: '',
     groups: [],
   })
+  const [scopedSplash, setScopedSplash] = useState<{ scope: string; splash: number[][] | undefined }>({
+    scope: '',
+    splash: undefined,
+  })
   const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(undefined)
   const addSkillBlock = useTimelineStore((s) => s.addSkillBlock)
   const slots = useSquadStore((s) => s.config.slots)
@@ -53,7 +59,14 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
   const selectedDifficulty = useBossStore((s) => s.selectedDifficulty)
   const targetScopeKey = `${selectedBossId}:${selectedDifficulty}`
   const targetGroups = scopedTargetGroups.scope === targetScopeKey ? scopedTargetGroups.groups : EMPTY_TARGET_GROUPS
-  const setTargetGroups = (groups: TargetGroupEntry[]) => setScopedTargetGroups({ scope: targetScopeKey, groups })
+  const setTargetGroups = (groups: TargetGroupEntry[]) => {
+    setScopedTargetGroups({ scope: targetScopeKey, groups })
+    setScopedSplash({ scope: '', splash: undefined })
+  }
+  const splashScopeKey = `${targetScopeKey}:${JSON.stringify(targetGroups)}`
+  const shotSplashIndices = scopedSplash.scope === splashScopeKey ? scopedSplash.splash : undefined
+  const setShotSplashIndices = (splash: number[][] | undefined) => setScopedSplash({ scope: splashScopeKey, splash })
+  const isHarunaNy = isHarunaNewYearEx(student.Id, { kind: 'ex' })
   const mtConfig = useMultiTargetStore((s) => s.config)
   const isOilCrab = selectedBossId === OIL_CRAB_BOSS_ID
 
@@ -189,6 +202,7 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
       ...(isDeviceOnlyAllyCast ? {} : { targetId: resolvedIds[0] ?? student.Id }),
       targetIds: resolvedIds, targetSummonIds,
       ...(targetGroups.length > 0 ? { targetGroups: structuredClone(targetGroups), targetInteraction: skillInteraction, targetSelectionStatus: 'resolved' as const } : {}),
+      ...(isHarunaNy && targetGroups.length > 0 && shotSplashIndices ? { shotSplashIndices: structuredClone(shotSplashIndices) } : {}),
       ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
       skillRef: { kind: 'ex' }, triggerSource: 'manual',
       skillCost: baseSkillCost, skillDuration: ex.Duration,
@@ -305,7 +319,7 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
         </div>
       )}
       {showMultiTargetPicker && (
-        <div className="mt-2">
+        <div className="mt-2 space-y-2">
           <MultiTargetGroupPicker
             bossId={selectedBossId}
             difficulty={selectedDifficulty}
@@ -317,6 +331,16 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
             onChange={setTargetGroups}
             maxTotalHits={exMaxTotalHits}
           />
+          {isHarunaNy && targetGroups.length > 0 && targetGroupsValid && (
+            <HarunaNySplashPicker
+              bossId={selectedBossId}
+              difficulty={selectedDifficulty}
+              phaseIndex={exPhaseAtFrame}
+              groups={targetGroups}
+              value={shotSplashIndices}
+              onChange={setShotSplashIndices}
+            />
+          )}
         </div>
       )}
       {skillView?.hint && (
@@ -352,6 +376,7 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
               ...(isDeviceOnlyAllyCast ? {} : { targetId: resolvedIds[0] ?? student.Id }),
               targetIds: resolvedIds, targetSummonIds,
               ...(targetGroups.length > 0 ? { targetGroups: structuredClone(targetGroups), targetInteraction: skillInteraction, targetSelectionStatus: 'resolved' as const } : {}),
+              ...(isHarunaNy && targetGroups.length > 0 && shotSplashIndices ? { shotSplashIndices: structuredClone(shotSplashIndices) } : {}),
               ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
               skillRef: { kind: 'ex' }, triggerSource: 'manual', skillCost: baseSkillCost,
             }))

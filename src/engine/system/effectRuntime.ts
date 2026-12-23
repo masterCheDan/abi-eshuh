@@ -37,6 +37,8 @@ export interface ActiveDamageDebuff {
 
 export interface PendingEffect {
   actionId?: string
+  /** 对应 Intent 的稳定 ID，用于逐次目标覆盖绑定。 */
+  castId?: string
   frame: number
   issuerId: number
   skillRef: SkillRef
@@ -58,6 +60,8 @@ export interface PendingEffect {
   lockedPhaseIndex?: number
   targetSelectionStatus?: 'resolved' | 'pending_selection'
   targetSelectionReason?: string
+  /** 晴奈（正月）EX 逐发爆炸波及的展开目标序号（5 发）。 */
+  shotSplashIndices?: number[][]
 }
 
 export interface PendingSummon {

@@ -137,6 +137,10 @@ export interface DamageSummaryResult {
   critical: number
   skillExpected: number
   normalAttackExpected: number
+  /** 明确标记为直击的期望伤害合计（如晴奈正月 EX 5 发直击、绿 EX 5 发）。 */
+  directShotExpected: number
+  /** 明确标记为独立爆炸溅射的期望伤害合计（如晴奈正月 EX 5 段爆炸）。 */
+  splashExpected: number
   /** 已确认传递至本体/接收方的期望伤害合计（与直伤分列，不重复计入）。 */
   transferredExpected: number
   /** 直接命中 Boss 本体的期望伤害（含未标记角色类别的旧单体条目）。 */
@@ -215,6 +219,8 @@ export function summarizeDamage(
   let critical = 0
   let skillExpected = 0
   let normalAttackExpected = 0
+  let directShotExpected = 0
+  let splashExpected = 0
   let transferredExpected = 0
   let bossBodyDirectExpected = 0
   let sharedHpPoolExpected = 0
@@ -248,6 +254,8 @@ export function summarizeDamage(
     critical += value.critical
     if (isAa) normalAttackExpected += value.expected
     else skillExpected += value.expected
+    if (entry.damageSubKind === 'direct') directShotExpected += value.expected
+    else if (entry.damageSubKind === 'splash') splashExpected += value.expected
 
     const role = entry.targetContributionRole ?? (entry.sharedHpPoolId ? 'shared_hp_pool' : 'boss_body')
     if (role === 'shared_hp_pool') {
@@ -319,6 +327,8 @@ export function summarizeDamage(
     critical,
     skillExpected,
     normalAttackExpected,
+    directShotExpected,
+    splashExpected,
     transferredExpected,
     bossBodyDirectExpected,
     sharedHpPoolExpected,

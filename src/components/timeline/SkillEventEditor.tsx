@@ -6,8 +6,10 @@ import { useBossStore } from '../../stores/useBossStore'
 import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
 import {
   inferSkillInteractions,
+  isHarunaNewYearEx,
   resolvePhaseAtFrame,
   resolveSkillMaxTotalHits,
+  validateHarunaNySplashIndices,
   validateTargetGroups,
   type SkillActionKind,
   type TargetGroupEntry,
@@ -18,6 +20,7 @@ import { resolveSkill } from '../../engine/system/SkillResolver'
 import { requiredTriggerReasons } from '../../domain/triggerEvidence'
 import { OilCrabPartPicker } from '../boss-panel/OilCrabPartPicker'
 import { MultiTargetGroupPicker } from '../boss-panel/MultiTargetGroupPicker'
+import { HarunaNySplashPicker } from '../boss-panel/HarunaNySplashPicker'
 import { inferSkillInteraction } from '../boss-panel/multiTargetGroupUtils'
 import {
   getSkillCrabTarget,
@@ -36,6 +39,9 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
   const initialTargets = skill.targetIds ?? (skill.targetGroups && skill.targetGroups.length > 0 ? [] : [skill.targetId ?? skill.studentId])
   const [targets, setTargets] = useState<Set<number | string>>(new Set([...initialTargets, ...(skill.targetSummonIds ?? []), ...(skill.targetSummonRefs ?? []).map(ref => `summon-${ref.sourceEventId}-${ref.summonId}-${ref.spawnIndex}`)]))
   const [targetGroups, setTargetGroups] = useState<TargetGroupEntry[]>(() => structuredClone(skill.targetGroups ?? []))
+  const [shotSplashIndices, setShotSplashIndices] = useState<number[][] | undefined>(() =>
+    skill.shotSplashIndices ? structuredClone(skill.shotSplashIndices) : undefined,
+  )
   const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(() => getSkillCrabTarget(skill))
   const simulation = useSimulationStore((state) => state.result)
   const selectedBossId = useBossStore((state) => state.selectedBossId)
@@ -46,6 +52,11 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
   const actionKind: SkillActionKind = skill.type === 'ex' ? 'EX' : skill.type === 'ns' ? 'NS' : 'SS'
   const studentForSkill = lanes.find(lane => lane.studentId === skill.studentId)?.student
   const effectiveSkillRef = skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' as const : skill.type === 'ns' ? 'public' as const : 'extra_passive' as const }
+  const isHarunaNy = isHarunaNewYearEx(skill.studentId, effectiveSkillRef)
+  const handleTargetGroupsChange = (next: TargetGroupEntry[]) => {
+    setTargetGroups(next)
+    setShotSplashIndices(undefined)
+  }
   const resolvedForSkill = studentForSkill ? resolveSkill(studentForSkill, effectiveSkillRef) : null
   const skillMaxTotalHits = resolveSkillMaxTotalHits(studentForSkill, effectiveSkillRef)
   const interactionKind = skill.targetInteraction ?? inferSkillInteraction(resolvedForSkill?.effects)
@@ -81,6 +92,13 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
         setError(firstErr?.message ?? '目标分组在当前阶段或技能限制下不合法')
         return
       }
+      if (isHarunaNy && shotSplashIndices !== undefined) {
+        const splashCheck = validateHarunaNySplashIndices(shotSplashIndices, groupCheck.totalHits)
+        if (!splashCheck.valid) {
+          setError(splashCheck.reason ?? '爆炸波及配置不合法')
+          return
+        }
+      }
     }
     const targetIds = [...targets].filter((target): target is number => typeof target === 'number')
     const targetSummonIds = [...targets].filter((target): target is string => typeof target === 'string')
@@ -95,6 +113,7 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
       targetSummonRefs: undefined,
       crabTarget: nextCrabTarget,
       targetGroups: targetGroups.length > 0 ? structuredClone(targetGroups) : undefined,
+      shotSplashIndices: isHarunaNy && targetGroups.length > 0 && shotSplashIndices ? structuredClone(shotSplashIndices) : undefined,
       targetInteraction: targetGroups.length > 0 ? interactionKind : undefined,
       targetSelectionStatus: targetGroups.length > 0 ? 'resolved' : skill.targetSelectionStatus,
       targetSelectionReason: targetGroups.length > 0 ? undefined : skill.targetSelectionReason,
@@ -112,7 +131,7 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
       <div className="text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>作用目标</div>
       <div className="flex flex-wrap gap-1.5 mb-3">{options.map(option => <label key={option.id} className="text-[11px] px-2 py-1 rounded border cursor-pointer" style={{ borderColor: targets.has(option.id) ? 'var(--accent)' : 'var(--border)' }}><input className="mr-1" type="checkbox" checked={targets.has(option.id)} onChange={() => toggleTarget(option.id)} />{option.name}</label>)}</div>
       {selectedBossId > 0 && !isOilCrab && (
-        <div className="mb-3">
+        <div className="mb-3 space-y-2">
           <MultiTargetGroupPicker
             bossId={selectedBossId}
             difficulty={selectedDifficulty}
@@ -121,9 +140,19 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
             interaction={interactionKind}
             interactions={interactionKinds}
             value={targetGroups}
-            onChange={setTargetGroups}
+            onChange={handleTargetGroupsChange}
             maxTotalHits={skillMaxTotalHits}
           />
+          {isHarunaNy && targetGroups.length > 0 && (
+            <HarunaNySplashPicker
+              bossId={selectedBossId}
+              difficulty={selectedDifficulty}
+              phaseIndex={resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, Number.isInteger(frame) && frame >= 0 ? frame : 0)}
+              groups={targetGroups}
+              value={shotSplashIndices}
+              onChange={setShotSplashIndices}
+            />
+          )}
         </div>
       )}
       {isOilCrab && targets.has(-1) && (

@@ -40,6 +40,7 @@ export function lanesToIntents(lanes: StudentLane[], slotLevels: ReadonlyArray<S
         ...(skill.targetGroups && skill.targetGroups.length > 0 ? { targetGroups: skill.targetGroups } : {}),
         ...(skill.targetInteraction !== undefined ? { targetInteraction: skill.targetInteraction } : {}),
         ...(skill.targetSelectionStatus !== undefined ? { targetSelectionStatus: skill.targetSelectionStatus } : {}),
+        ...(skill.shotSplashIndices && skill.shotSplashIndices.length > 0 ? { shotSplashIndices: skill.shotSplashIndices } : {}),
         targetSummonIds: skill.targetSummonIds,
         targetSummonRefs: skill.targetSummonRefs,
         priority: skillRef.kind === 'ex' || skillRef.kind === 'extra_ex' ? PRIORITY.EX_CAST : skillRef.kind === 'public' || skillRef.kind === 'gear_public' ? PRIORITY.NS_TRIGGER : PRIORITY.SS_TRIGGER,

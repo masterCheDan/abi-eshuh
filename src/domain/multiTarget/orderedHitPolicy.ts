@@ -27,6 +27,119 @@ export interface OrderedHitEffectRule {
 const HARUNA_EX_CONFLICT_WARNING =
   '晴奈 EX 衰减暂按本地中文描述（每贯穿 1 名目标减少 10%，最多减少 30% 即最低保留 70%）；外文资料载最低剩余 30%，第 5 目标起数据待核。'
 
+export const HARUNA_NY_STUDENT_ID = 10057
+export const MIDORI_STUDENT_ID = 10016
+export const MOMOI_STUDENT_IDS: ReadonlySet<number> = new Set([13011, 10094])
+export const FIVE_SHOT_MAX_TARGETS = 5
+export const FIVE_SHOT_COUNT = 5
+
+export const HARUNA_NY_CYCLE_ESTIMATE_WARNING =
+  '晴奈（正月）少于 5 名目标按输入顺序循环分配（暂定估算），爆炸波及重叠由玩家逐发指定。'
+
+export function isHarunaNewYearEx(studentId: number, skillRef: SkillRef | undefined): boolean {
+  return studentId === HARUNA_NY_STUDENT_ID && (skillRef == null || skillRef.kind === 'ex')
+}
+
+export function isMidoriEx(studentId: number, skillRef: SkillRef | undefined): boolean {
+  return studentId === MIDORI_STUDENT_ID && (skillRef == null || skillRef.kind === 'ex')
+}
+
+export function hasMomoiInFormation(slots: readonly (number | null)[]): boolean {
+  return slots.some((id) => id != null && MOMOI_STUDENT_IDS.has(id))
+}
+
+/**
+ * Builds the 5-shot target index sequence (0-based into expanded targets) in input order:
+ * 1 -> [0,0,0,0,0] (AAAAA)
+ * 2 -> [0,1,0,1,0] (ABABA)
+ * 3 -> [0,1,2,0,1] (ABCAB)
+ * 4 -> [0,1,2,3,0] (ABCDA)
+ * 5 -> [0,1,2,3,4] (ABCDE)
+ */
+export function buildFiveShotCycle(expandedCount: number): number[] {
+  if (!Number.isInteger(expandedCount) || expandedCount <= 0) return []
+  const count = Math.min(expandedCount, FIVE_SHOT_MAX_TARGETS)
+  return Array.from({ length: FIVE_SHOT_COUNT }, (_, shotIdx) => shotIdx % count)
+}
+
+/**
+ * Default per-shot splash coverage for Haruna NY EX: each of the 5 explosions
+ * hits only its own shot center target (`[centerIndex]`).
+ */
+export function defaultHarunaNySplashIndices(expandedCount: number): number[][] {
+  return buildFiveShotCycle(expandedCount).map((centerIdx) => [centerIdx])
+}
+
+export interface SplashValidationResult {
+  readonly valid: boolean
+  readonly reason?: string
+}
+
+/**
+ * Strictly validates Haruna NY EX per-shot splash coverage:
+ * - Must be a 5-element array (one per shot).
+ * - Each shot's list must contain unique valid 0-based expanded target indices `0 <= idx < expandedCount`.
+ * - Each shot's list must include that shot's own center target (`cycle[shotIdx]`).
+ */
+export function validateHarunaNySplashIndices(
+  splash: unknown,
+  expandedCount: number,
+): SplashValidationResult {
+  if (!Number.isInteger(expandedCount) || expandedCount < 1 || expandedCount > FIVE_SHOT_MAX_TARGETS) {
+    return { valid: false, reason: `晴奈（正月）EX 直击目标数须为 1–${FIVE_SHOT_MAX_TARGETS} 名` }
+  }
+  if (!Array.isArray(splash) || splash.length !== FIVE_SHOT_COUNT) {
+    return { valid: false, reason: `爆炸波及配置须包含 ${FIVE_SHOT_COUNT} 发的覆盖列表` }
+  }
+  const cycle = buildFiveShotCycle(expandedCount)
+  for (let shotIdx = 0; shotIdx < FIVE_SHOT_COUNT; shotIdx++) {
+    const row = splash[shotIdx]
+    if (!Array.isArray(row) || row.length === 0) {
+      return { valid: false, reason: `第 ${shotIdx + 1} 发爆炸波及列表不能为空` }
+    }
+    const seen = new Set<number>()
+    for (const raw of row) {
+      if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 0 || raw >= expandedCount) {
+        return { valid: false, reason: `第 ${shotIdx + 1} 发爆炸波及包含越界目标序号 ${String(raw)}` }
+      }
+      if (seen.has(raw)) {
+        return { valid: false, reason: `第 ${shotIdx + 1} 发爆炸波及重复包含同一目标 #${raw + 1}` }
+      }
+      seen.add(raw)
+    }
+    const center = cycle[shotIdx]
+    if (!seen.has(center)) {
+      return { valid: false, reason: `第 ${shotIdx + 1} 发爆炸波及必须包含直击中心目标 #${center + 1}` }
+    }
+  }
+  return { valid: true }
+}
+
+/**
+ * Sanitizes or resets per-shot splash coverage when expanded targets change.
+ * Drops out-of-range indices and ensures each shot's center target is included.
+ */
+export function sanitizeHarunaNySplashIndices(
+  splash: readonly (readonly number[])[] | undefined,
+  expandedCount: number,
+): number[][] {
+  if (!Number.isInteger(expandedCount) || expandedCount < 1) return []
+  const cycle = buildFiveShotCycle(expandedCount)
+  if (!splash || splash.length !== FIVE_SHOT_COUNT) {
+    return cycle.map((c) => [c])
+  }
+  return cycle.map((center, shotIdx) => {
+    const raw = splash[shotIdx] ?? []
+    const set = new Set<number>([center])
+    for (const idx of raw) {
+      if (Number.isInteger(idx) && idx >= 0 && idx < expandedCount) {
+        set.add(idx)
+      }
+    }
+    return [...set].sort((a, b) => a - b)
+  })
+}
+
 /**
  * Resolves how a single skill effect applies across an ordered list of expanded targets.
  *
@@ -190,6 +303,9 @@ export function resolveSkillMaxTotalHits(
   })()
 
   if (!skillObj) return undefined
+  if (isHarunaNewYearEx(student.Id, ref) || isMidoriEx(student.Id, ref)) {
+    return FIVE_SHOT_MAX_TARGETS
+  }
   if (skillObj.TargetCount === 'SingleTarget') return 1
   if (skillObj.TargetCount === 'MultiTarget') return undefined
 

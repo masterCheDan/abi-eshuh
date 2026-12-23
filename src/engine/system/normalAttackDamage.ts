@@ -412,6 +412,7 @@ export class NormalAttackDamageTracker {
     let aaTransferTargetId: string | undefined
     let aaTransferRatio = 0
     let aaPendingReason: string | undefined
+    let aaCastId: string | undefined
 
     if (
       !crab &&
@@ -420,6 +421,7 @@ export class NormalAttackDamageTracker {
     ) {
       const mt = this.env.multiTarget
       const castId = `aa_${student.Id}_f${frame}`
+      aaCastId = castId
       const perCastOverride = mt?.perCastOverrides.find((ov) => ov.castId === castId)
       const autoRes = resolveAutoTarget({
         bossId: this.env.bossId,
@@ -516,6 +518,7 @@ export class NormalAttackDamageTracker {
           ? damage.expected * aaTransferRatio
           : undefined
       this.ledger.push({
+        ...(aaCastId ? { castId: aaCastId } : {}),
         frame,
         issuerId: student.Id,
         targetId: -1,

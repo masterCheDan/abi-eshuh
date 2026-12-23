@@ -9,11 +9,15 @@ import {
   createCastTargetLock,
   findTargetInPhase,
   getBossDifficultyCatalog,
+  hasMomoiInFormation,
   inferSkillInteractions,
+  isHarunaNewYearEx,
+  isMidoriEx,
   listSelectableTargets,
   resolveAutoTarget,
   resolvePhaseAtFrame,
   resolveSkillMaxTotalHits,
+  validateHarunaNySplashIndices,
   validateTargetGroups,
   type LockedHitTarget,
   type SkillActionKind,
@@ -243,6 +247,22 @@ export class EffectScheduler {
           }
           if (allyDevices.length > 0) lockedAllyDeviceTargets = allyDevices
           if (enemies.length > 0) lockedEnemyTargets = enemies
+
+          if (isHarunaNewYearEx(intent.issuerId, skill.ref) && intent.shotSplashIndices !== undefined) {
+            const splashCheck = validateHarunaNySplashIndices(
+              intent.shotSplashIndices,
+              enemies.length,
+            )
+            if (!splashCheck.valid) {
+              effectiveSelectionStatus = 'pending_selection'
+              effectiveSelectionReason = splashCheck.reason ?? '晴奈（正月）EX 爆炸波及配置非法'
+              explicitGroupsInvalidReason = effectiveSelectionReason
+              lockedTargets = undefined
+              lockedPhaseIndex = undefined
+              lockedAllyDeviceTargets = undefined
+              lockedEnemyTargets = undefined
+            }
+          }
         } catch {
           effectiveSelectionStatus = 'pending_selection'
           effectiveSelectionReason = '目标锁定失败，已标待指定'
@@ -302,6 +322,19 @@ export class EffectScheduler {
         })
         continue
       }
+      if (isMidoriEx(intent.issuerId, skill.ref) && effect.Type === 'DamageDebuff' && !hasMomoiInFormation(this.formation.slots)) {
+        this.audit.push({
+          frame,
+          issuerId: intent.issuerId,
+          targetIds: [],
+          skillRef: skill.ref,
+          effectIndex,
+          effectType: effect.Type,
+          action: 'rejected',
+          detail: 'midori_ex_requires_momoi',
+        })
+        continue
+      }
       const targetIds = this.resolveTargets(effect, intent, effectIndex, lockedAllyDeviceTargets, lockedEnemyTargets)
       if (targetIds.length === 0) continue
       const isEnemyEffect =
@@ -320,6 +353,7 @@ export class EffectScheduler {
       const valueRowByTarget = this.resolveValueRowByTarget(intent.issuerId, skill.ref, effect, targetIds)
       const pendingEffect: PendingEffect = {
         actionId,
+        castId: intent.id,
         frame: frame + (effect.ApplyFrame ?? 0),
         issuerId: intent.issuerId,
         skillRef: skill.ref,
@@ -335,6 +369,7 @@ export class EffectScheduler {
         ...(effectLockedTargets && effectLockedTargets.length > 0 ? { lockedTargets: effectLockedTargets, lockedPhaseIndex } : {}),
         ...(effectiveSelectionStatus ? { targetSelectionStatus: effectiveSelectionStatus } : {}),
         ...(effectiveSelectionReason ? { targetSelectionReason: effectiveSelectionReason } : {}),
+        ...(intent.shotSplashIndices && intent.shotSplashIndices.length > 0 ? { shotSplashIndices: intent.shotSplashIndices } : {}),
       }
       this.diagnoseInterruption(pendingEffect)
       if (pendingEffect.frame <= frame) this.executor.apply(pendingEffect, frame, runtimes)

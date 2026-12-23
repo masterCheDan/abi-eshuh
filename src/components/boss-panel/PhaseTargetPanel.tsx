@@ -9,27 +9,110 @@
 
 import { useMemo, useState } from 'react'
 import {
+  findTargetInPhase,
   getBossDifficultyCatalog,
   listSelectableTargets,
+  resolvePhaseAtFrame,
   validatePhaseTransitions,
+  type SkillActionKind,
 } from '../../domain/multiTarget'
 import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
+import { useSimulationStore } from '../../stores/useSimulationStore'
+import { useStudentStore } from '../../stores/useStudentStore'
+import type { SimulationResult } from '../../engine/model/types'
+import type { StudentDB } from '../../types/student'
+
+const PENDING_AUTO_TARGET_REASONS: ReadonlySet<string> = new Set([
+  'pending_selection',
+  'ambiguous_candidates',
+  'missing_condition_data',
+  'focus_invalid_for_phase_or_skill',
+  'override_binding_mismatch',
+  'override_target_illegal',
+  'no_legal_target',
+])
 
 export interface PhaseTargetPanelProps {
   bossId: number
   difficulty: number
   totalFrames: number
+  /** Optional injection for SSR/tests; defaults to live useSimulationStore result. */
+  simulationResult?: SimulationResult | null
+  /** Optional injection for SSR/tests; defaults to live useStudentStore students. */
+  studentsOverride?: StudentDB | null
 }
 
-export function PhaseTargetPanel({ bossId, difficulty, totalFrames }: PhaseTargetPanelProps) {
+export function PhaseTargetPanel({
+  bossId,
+  difficulty,
+  totalFrames,
+  simulationResult,
+  studentsOverride,
+}: PhaseTargetPanelProps) {
   const config = useMultiTargetStore((s) => s.config)
   const importNotices = useMultiTargetStore((s) => s.importNotices)
   const setStartingPhaseIndex = useMultiTargetStore((s) => s.setStartingPhaseIndex)
   const upsertPhaseTransition = useMultiTargetStore((s) => s.upsertPhaseTransition)
   const removePhaseTransition = useMultiTargetStore((s) => s.removePhaseTransition)
   const setPhaseDefaultFocus = useMultiTargetStore((s) => s.setPhaseDefaultFocus)
+  const upsertPerCastOverride = useMultiTargetStore((s) => s.upsertPerCastOverride)
+  const removePerCastOverride = useMultiTargetStore((s) => s.removePerCastOverride)
+  const storeSimulation = useSimulationStore((s) => s.result)
+  const storeStudents = useStudentStore((s) => s.students)
+  const simulation = simulationResult !== undefined ? simulationResult : storeSimulation
+  const students = studentsOverride !== undefined ? studentsOverride : storeStudents
 
   const [newFrame, setNewFrame] = useState('900')
+  const [showAllPending, setShowAllPending] = useState(false)
+
+  const pendingAutoCasts = useMemo(() => {
+    if (!simulation) return []
+    const items: Array<{
+      castId: string
+      studentId: number
+      action: SkillActionKind
+      frame: number
+      phaseIndex: number
+      reason: string
+    }> = []
+    const seen = new Set<string>()
+    for (const aa of simulation.normalAttackLedger ?? []) {
+      if (!aa.damageIncompleteReason || !PENDING_AUTO_TARGET_REASONS.has(aa.damageIncompleteReason)) continue
+      const castId = aa.castId ?? `aa_${aa.issuerId}_f${aa.frame}`
+      if (seen.has(castId)) continue
+      seen.add(castId)
+      items.push({
+        castId,
+        studentId: aa.issuerId,
+        action: 'AA',
+        frame: aa.frame,
+        phaseIndex: aa.lockedPhaseIndex ?? resolvePhaseAtFrame(config.startingPhaseIndex, config.phaseTransitions, aa.frame),
+        reason: aa.damageIncompleteReason,
+      })
+    }
+    for (const eff of simulation.effectLedger) {
+      if (!eff.damageIncompleteReason || !PENDING_AUTO_TARGET_REASONS.has(eff.damageIncompleteReason)) continue
+      if (eff.skillRef.kind !== 'public' && eff.skillRef.kind !== 'gear_public') continue
+      const actionLog = eff.actionId
+        ? simulation.actionLogs.find((log) => log.recordId === eff.actionId)
+        : undefined
+      const castId = eff.castId ?? actionLog?.sourceEventId
+      if (!castId || seen.has(castId)) continue
+      seen.add(castId)
+      const castFrame = actionLog?.startFrame ?? eff.frame
+      items.push({
+        castId,
+        studentId: eff.issuerId,
+        action: 'NS',
+        frame: castFrame,
+        phaseIndex: eff.lockedPhaseIndex ?? resolvePhaseAtFrame(config.startingPhaseIndex, config.phaseTransitions, castFrame),
+        reason: eff.damageIncompleteReason,
+      })
+    }
+    return items.sort((a, b) => a.frame - b.frame)
+  }, [simulation, config.startingPhaseIndex, config.phaseTransitions])
+
+  const visiblePendingAutoCasts = showAllPending ? pendingAutoCasts : pendingAutoCasts.slice(0, 20)
 
   const catalog = useMemo(
     () => getBossDifficultyCatalog(bossId, difficulty),
@@ -248,6 +331,131 @@ export function PhaseTargetPanel({ bossId, difficulty, totalFrames }: PhaseTarge
           )
         })}
       </div>
+
+      {/* 待指定普攻 / 自动 NS 逐次纠正渠道 */}
+      {(pendingAutoCasts.length > 0 || config.perCastOverrides.length > 0) && (
+        <div
+          className="space-y-1.5 pt-1.5 border-t"
+          style={{ borderColor: 'var(--border-light)' }}
+          data-testid="pending-auto-target-overrides"
+        >
+          <div className="flex items-center justify-between gap-2 text-[9.5px]">
+            <span style={{ color: 'var(--text-muted)' }}>
+              普攻 / 自动 NS 逐次目标指定
+            </span>
+            {pendingAutoCasts.length > 0 && (
+              <span
+                className="px-1 py-px rounded font-semibold"
+                style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
+              >
+                {pendingAutoCasts.length} 项待指定
+              </span>
+            )}
+          </div>
+
+          {visiblePendingAutoCasts.map((item) => {
+            const candidates = listSelectableTargets(bossId, difficulty, item.phaseIndex, {
+              action: item.action,
+              interaction: 'attack',
+              factions: ['enemy', 'device'],
+              includeUnverifiedForManual: true,
+              requireDirectSelectable: true,
+            })
+            const studentName = students?.[String(item.studentId)]?.Name ?? `#${item.studentId}`
+            return (
+              <div
+                key={item.castId}
+                className="flex items-center justify-between gap-1.5 rounded px-1.5 py-1 text-[10px]"
+                style={{ background: 'var(--bg-control)' }}
+              >
+                <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+                  <span className="font-mono text-[9.5px]" style={{ color: 'var(--accent)' }}>
+                    F{item.frame}
+                  </span>{' '}
+                  {studentName} · {item.action} (P{item.phaseIndex + 1})
+                </span>
+                <select
+                  aria-label={`指定 ${studentName} F${item.frame} ${item.action} 目标`}
+                  value=""
+                  onChange={(e) => {
+                    const targetId = e.target.value
+                    if (!targetId) return
+                    upsertPerCastOverride({
+                      castId: item.castId,
+                      studentId: item.studentId,
+                      action: item.action,
+                      interaction: 'attack',
+                      frame: item.frame,
+                      phaseIndex: item.phaseIndex,
+                      groups: [{ targetId }],
+                    })
+                  }}
+                  className="rounded border px-1 py-0.5 text-[10px] max-w-[130px]"
+                  style={{
+                    background: 'var(--bg-surface)',
+                    color: 'var(--text-primary)',
+                    borderColor: 'var(--border)',
+                  }}
+                >
+                  <option value="">选择目标...</option>
+                  {candidates.map(({ entry }) => (
+                    <option key={entry.id} value={entry.id}>
+                      {entry.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )
+          })}
+
+          {pendingAutoCasts.length > 20 && (
+            <button
+              type="button"
+              onClick={() => setShowAllPending((prev) => !prev)}
+              className="w-full rounded border py-0.5 text-[10px] font-medium"
+              style={{
+                background: 'var(--bg-surface)',
+                borderColor: 'var(--border)',
+                color: 'var(--accent)',
+              }}
+            >
+              {showAllPending
+                ? `收起（仅显示前 20 / 共 ${pendingAutoCasts.length} 项）`
+                : `展开全部待指定项（剩余 ${pendingAutoCasts.length - 20} / 共 ${pendingAutoCasts.length} 项）`}
+            </button>
+          )}
+
+          {config.perCastOverrides.length > 0 && (
+            <div className="space-y-1">
+              {config.perCastOverrides.map((ov) => {
+                const studentName = students?.[String(ov.studentId)]?.Name ?? `#${ov.studentId}`
+                const targetId = ov.groups[0]?.targetId ?? ''
+                const targetName =
+                  findTargetInPhase(bossId, difficulty, ov.phaseIndex, targetId)?.name ?? targetId
+                return (
+                  <div
+                    key={ov.castId}
+                    className="flex items-center justify-between gap-1.5 rounded px-1.5 py-0.5 text-[10px]"
+                    style={{ background: 'var(--accent-soft)' }}
+                  >
+                    <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+                      F{ov.frame} {studentName} {ov.action} → <strong>{targetName}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => removePerCastOverride(ov.castId)}
+                      className="text-red-400 px-1"
+                      title="移除此逐次指定"
+                    >
+                      ✕
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

@@ -231,6 +231,8 @@ export interface SkillEventTargetsV8 {
   /** Explicit pending state when legacy import or auto-resolution cannot determine a unique legal target. */
   readonly selectionStatus?: 'resolved' | 'pending_selection'
   readonly selectionReason?: string
+  /** Optional per-shot splash coverage indices (Haruna NY EX: 5 shots, 0-based expanded target indices). */
+  readonly shotSplashIndices?: readonly (readonly number[])[]
 }
 
 export interface MultiTargetTimelineSnapshotV8 {
