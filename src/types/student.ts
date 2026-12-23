@@ -45,6 +45,8 @@ export interface SkillEffect {
   Hits?: number[]
   /** 目标类型 — 可为单字符串或字符串数组 */
   Target?: string | string[]
+  /** 目标数量类型（如 "SingleTarget" / "MultiTarget"） */
+  TargetCount?: string
   /** 影响属性 */
   Stat?: string
   /** 属性值（各等级） */
@@ -102,6 +104,8 @@ export interface ExSkill {
   Range: number
   Radius?: { Type: string; Radius: number }[]
   Icon: string
+  /** 技能目标数量类型（如 "SingleTarget" / "MultiTarget"） */
+  TargetCount?: string
   Effects: SkillEffect[]
   /** 形态切换后的替代技能 */
   ExtraSkills?: ExtraSkill[]
@@ -119,6 +123,7 @@ export interface ExtraSkill {
   Range: number
   Radius?: { Type: string; Radius: number }[]
   Icon: string
+  TargetCount?: string
   Effects: SkillEffect[]
 }
 
@@ -131,6 +136,7 @@ export interface PublicSkill {
   Range: number
   Radius?: { Type: string; Radius: number }[]
   Icon: string
+  TargetCount?: string
   Effects: SkillEffect[]
 }
 
@@ -139,6 +145,7 @@ export interface PassiveSkill {
   Desc: string
   Parameters: string[][]
   Icon: string
+  TargetCount?: string
   Effects: SkillEffect[]
 }
 

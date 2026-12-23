@@ -11,6 +11,7 @@ import {
   listSelectableTargets,
   resolveAutoTarget,
   resolvePhaseAtFrame,
+  resolveSkillMaxTotalHits,
   validateTargetGroups,
   type LockedHitTarget,
   type SkillActionKind,
@@ -179,6 +180,8 @@ export class EffectScheduler {
       const transitions = env.multiTarget?.phaseTransitions ?? []
       const activePhase = resolvePhaseAtFrame(startPhase, transitions, frame)
       const interaction = intent.targetInteraction ?? 'attack'
+      const casterStudent = this.students.get(intent.issuerId)
+      const maxTotalHits = resolveSkillMaxTotalHits(casterStudent, skill.ref)
       const validation = validateTargetGroups(
         env.bossId,
         catalog.difficulty,
@@ -187,6 +190,7 @@ export class EffectScheduler {
         {
           action: skill.action as SkillActionKind,
           interaction,
+          maxTotalHits,
         },
       )
       if (!validation.valid) {

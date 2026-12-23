@@ -4,7 +4,13 @@
  */
 import type { Student, SkillEffect } from '../../types/student'
 import type { CrabPart } from '../../domain/oilCrab'
-import { findTargetInPhase } from '../../domain/multiTarget'
+import {
+  buildPhaseEntityKey,
+  filterLockedTargetsByRule,
+  findTargetInPhase,
+  getPropagationRules,
+  resolveOrderedHitEffectRule,
+} from '../../domain/multiTarget'
 import type { BattleEnv, EffectAuditRecord, EffectLedgerEntry, Formation, SkillRef, StudentRuntimeState, SummonInstance } from '../model/types'
 import { estimateDamage, snapshotDamageStats } from './damageEstimation'
 import { crabActionForSkill, isOilCrabEnv, resolveOilCrabState, type CrabState } from './oilCrabRuntime'
@@ -399,12 +405,22 @@ export class EffectExecutor {
       }
       if (handler === 'effect.ledger') {
         const value = this.damageValue(pending, targetId, runtimes)
-        this.recordLedger(frame, pending, targetId, effect, value, effect.Type === 'DamageDebuff' || effect.Type === 'Regen' ? 'tick' : undefined, crab)
+        const hasLockedTargets = targetId === -1 && !crab && pending.lockedTargets && pending.lockedTargets.length > 0
+        let effectivePending = pending
+        if (hasLockedTargets && pending.lockedTargets) {
+          const orderedRule = resolveOrderedHitEffectRule(pending.issuerId, pending.skillRef, pending.effectIndex, effect)
+          const matchedTargets = filterLockedTargetsByRule(pending.lockedTargets, orderedRule.filter)
+          if (matchedTargets.length === 0) continue
+          effectivePending = matchedTargets.length === pending.lockedTargets.length
+            ? pending
+            : { ...pending, lockedTargets: matchedTargets }
+        }
+        this.recordLedger(frame, effectivePending, targetId, effect, value, effect.Type === 'DamageDebuff' || effect.Type === 'Regen' ? 'tick' : undefined, crab)
         const duration = durationToFrames(configuredDuration(effect, key), pending.conditionEndFrame, frame)
         if ((effect.Type === 'Regen' || effect.Type === 'DamageDebuff') && effect.Period && duration && duration > 0) {
           for (let tick = frame + Math.ceil(effect.Period * 30 / 1000); tick <= frame + duration; tick += Math.ceil(effect.Period * 30 / 1000)) {
             this.pending.push({
-              ...pending,
+              ...effectivePending,
               frame: tick,
               targetIds: [targetId],
               valueRowByTarget: pending.valueRowByTarget ? new Map([[targetId, valueRow]]) : undefined,
@@ -416,24 +432,32 @@ export class EffectExecutor {
         }
         const expiresAt = duration == null ? pending.conditionEndFrame : frame + duration
         if (effect.Type === 'DamageDebuff' && !pending.isTick && (expiresAt == null || expiresAt > frame)) {
-          const entry = {
-            targetId,
-            ...(crab ? { part: crab.part } : {}),
-            sourceId: pending.issuerId,
-            skillRef: pending.skillRef,
-            key,
-            icon: effect.Icon,
-            expiresAt,
+          const debuffEntityKeys: Array<string | undefined> =
+            hasLockedTargets && effectivePending.lockedTargets
+              ? [...new Set(effectivePending.lockedTargets.map((t) => t.entityKey))]
+              : [undefined]
+          for (const targetEntityKey of debuffEntityKeys) {
+            const entry = {
+              targetId,
+              ...(crab ? { part: crab.part } : {}),
+              ...(targetEntityKey ? { targetEntityKey } : {}),
+              sourceId: pending.issuerId,
+              skillRef: pending.skillRef,
+              key,
+              icon: effect.Icon,
+              expiresAt,
+            }
+            const existing = this.state.activeDamageDebuffs.findIndex(item =>
+              item.targetId === targetId
+              && item.part === crab?.part
+              && item.targetEntityKey === targetEntityKey
+              && item.sourceId === pending.issuerId
+              && item.skillRef.kind === pending.skillRef.kind
+              && item.key === key
+              && item.icon === effect.Icon)
+            if (existing >= 0) this.state.activeDamageDebuffs[existing] = entry
+            else this.state.activeDamageDebuffs.push(entry)
           }
-          const existing = this.state.activeDamageDebuffs.findIndex(item =>
-            item.targetId === targetId
-            && item.part === crab?.part
-            && item.sourceId === pending.issuerId
-            && item.skillRef.kind === pending.skillRef.kind
-            && item.key === key
-            && item.icon === effect.Icon)
-          if (existing >= 0) this.state.activeDamageDebuffs[existing] = entry
-          else this.state.activeDamageDebuffs.push(entry)
         }
         this.audit.push({
           frame,
@@ -465,37 +489,84 @@ export class EffectExecutor {
       })()
       // 油桶蟹多部位规则：属性减益（Buff）在各部位间共享不重复；其他（如 CC、集中炮火、特殊标记）按部位隔离。
       const effectPart: CrabPart | undefined = crab && effect.Type !== 'Buff' ? crab.part : undefined
-      // All EX Cost reductions share one non-stacking channel in game data.
-      const sameChannel = effect.Type === 'CostChange'
-        ? this.active.find(a => a.targetId === targetId && a.effect.Type === 'CostChange')
-        : effect.Channel == null
-          ? undefined
-          : this.active.find(a => a.targetId === targetId && a.part === effectPart && a.effect.Channel === effect.Channel)
-      // A stackable passive refreshes its own channel. An unrelated source on
-      // that channel is still replaced and must never inherit its stack count.
-      const isSs = pending.skillRef.kind === 'extra_passive'
-      const sameStack = effect.StackSame ? this.active.find(a => a.targetId === targetId && a.part === effectPart && a.key === key && a.effect.Type === effect.Type
-        && (isSs ? a.sourceId === pending.issuerId && a.skillRef.kind === 'extra_passive' && a.effect.Channel === effect.Channel
-          : a !== sameChannel && a.skillRef.kind !== 'extra_passive')) : undefined
-      if (sameChannel && sameChannel !== sameStack) this.removeActive(this.active.indexOf(sameChannel), frame, runtimes, 'replaced')
-      if (sameStack) {
-        const limit = typeof effect.StackSame === 'number' ? effect.StackSame : Infinity
-        const grew = sameStack.stacks < limit
-        if (grew) sameStack.stacks++
-        sameStack.expiresAt = expiresAt ?? sameStack.expiresAt
-        const runtime = [...runtimes.values()].find(r => r.studentId === targetId)
-        if (grew && runtime && ['Special', 'Accumulation', 'ConcentratedTarget'].includes(effect.Type)) {
-          const layers = this.layerGain(sameStack)
-          runtime.specialStacks[key] = this.applyLayerCap(sameStack.sourceId, key, (runtime.specialStacks[key] ?? 0) + layers)
-          this.onLayersGained(sameStack.sourceId, key, layers, frame, runtimes)
+      // 通用多目标实体隔离与已确认状态传播：禁止所有目标共用全局 -1 减防/状态；
+      // 仅按 catalog 中 status === 'confirmed' 的 stat_debuff_copy 规则单向/双向复制属性减益（如额我略本体 → 唱诗班，不含管风琴/反向/DoT）。
+      const destinationEntityKeys: Array<string | undefined> = (() => {
+        if (targetId !== -1 || crab || !pending.lockedTargets || pending.lockedTargets.length === 0) {
+          return [undefined]
         }
-        this.audit.push({ frame, issuerId: pending.issuerId, targetIds: [targetId], skillRef: pending.skillRef, effectIndex: pending.effectIndex, effectType: effect.Type, action: 'applied', detail: `${key} x${sameStack.stacks}`, effectId: sameStack.id, stat: effect.Stat, value: sameStack.amount * sameStack.stacks, valueType: effect.Type === 'CostChange' ? normalizeCostChangeValueType(effect.ValueType) : undefined, uses: effect.Type === 'CostChange' ? sameStack.uses : undefined, expiresAt: sameStack.expiresAt })
-        continue
+        const orderedRule = resolveOrderedHitEffectRule(pending.issuerId, pending.skillRef, pending.effectIndex, effect)
+        const matched = filterLockedTargetsByRule(pending.lockedTargets, orderedRule.filter)
+        if (matched.length === 0) return []
+        const keys = new Set<string>()
+        const propRules =
+          effect.Type === 'Buff' && this.env && pending.lockedPhaseIndex !== undefined
+            ? getPropagationRules(this.env.bossId, this.env.difficulty, pending.lockedPhaseIndex).filter(
+                (r) => r.category === 'stat_debuff_copy' && r.status === 'confirmed',
+              )
+            : []
+        for (const locked of matched) {
+          keys.add(locked.entityKey)
+          if (this.env && pending.lockedPhaseIndex !== undefined) {
+            for (const rule of propRules) {
+              if (rule.sourceTargetId === locked.targetId) {
+                keys.add(buildPhaseEntityKey(this.env.bossId, pending.lockedPhaseIndex, rule.receiverTargetId))
+              } else if (rule.direction === 'bidirectional' && rule.receiverTargetId === locked.targetId) {
+                keys.add(buildPhaseEntityKey(this.env.bossId, pending.lockedPhaseIndex, rule.sourceTargetId))
+              }
+            }
+          }
+        }
+        return [...keys]
+      })()
+      if (destinationEntityKeys.length === 0) continue
+
+      for (const targetEntityKey of destinationEntityKeys) {
+        // All EX Cost reductions share one non-stacking channel in game data.
+        const sameChannel = effect.Type === 'CostChange'
+          ? this.active.find(a => a.targetId === targetId && a.effect.Type === 'CostChange')
+          : effect.Channel == null
+            ? undefined
+            : this.active.find(a => a.targetId === targetId && a.part === effectPart && a.targetEntityKey === targetEntityKey && a.effect.Channel === effect.Channel)
+        // A stackable passive refreshes its own channel. An unrelated source on
+        // that channel is still replaced and must never inherit its stack count.
+        const isSs = pending.skillRef.kind === 'extra_passive'
+        const sameStack = effect.StackSame ? this.active.find(a => a.targetId === targetId && a.part === effectPart && a.targetEntityKey === targetEntityKey && a.key === key && a.effect.Type === effect.Type
+          && (isSs ? a.sourceId === pending.issuerId && a.skillRef.kind === 'extra_passive' && a.effect.Channel === effect.Channel
+            : a !== sameChannel && a.skillRef.kind !== 'extra_passive')) : undefined
+        if (sameChannel && sameChannel !== sameStack) this.removeActive(this.active.indexOf(sameChannel), frame, runtimes, 'replaced')
+        if (sameStack) {
+          const limit = typeof effect.StackSame === 'number' ? effect.StackSame : Infinity
+          const grew = sameStack.stacks < limit
+          if (grew) sameStack.stacks++
+          sameStack.expiresAt = expiresAt ?? sameStack.expiresAt
+          const runtime = [...runtimes.values()].find(r => r.studentId === targetId)
+          if (grew && runtime && ['Special', 'Accumulation', 'ConcentratedTarget'].includes(effect.Type)) {
+            const layers = this.layerGain(sameStack)
+            runtime.specialStacks[key] = this.applyLayerCap(sameStack.sourceId, key, (runtime.specialStacks[key] ?? 0) + layers)
+            this.onLayersGained(sameStack.sourceId, key, layers, frame, runtimes)
+          }
+          this.audit.push({ frame, issuerId: pending.issuerId, targetIds: [targetId], skillRef: pending.skillRef, effectIndex: pending.effectIndex, effectType: effect.Type, action: 'applied', detail: `${key} x${sameStack.stacks}`, effectId: sameStack.id, stat: effect.Stat, value: sameStack.amount * sameStack.stacks, valueType: effect.Type === 'CostChange' ? normalizeCostChangeValueType(effect.ValueType) : undefined, uses: effect.Type === 'CostChange' ? sameStack.uses : undefined, expiresAt: sameStack.expiresAt })
+          continue
+        }
+        const active: ActiveEffect = {
+          id: this.state.nextId++,
+          targetId,
+          ...(effectPart ? { part: effectPart } : {}),
+          ...(targetEntityKey ? { targetEntityKey } : {}),
+          sourceId: pending.issuerId,
+          skillRef: pending.skillRef,
+          effect,
+          key,
+          expiresAt,
+          uses: effect.Uses ?? (effect.Type === 'CostChange' ? 1 : Number.POSITIVE_INFINITY),
+          stacks: 1,
+          amount,
+        }
+        this.active.push(active)
+        if (runtime) this.applyRuntimeEffect(runtime, active, frame, runtimes)
+        this.audit.push({ frame, issuerId: pending.issuerId, targetIds: [targetId], skillRef: pending.skillRef, effectIndex: pending.effectIndex, effectType: effect.Type, action: 'applied', detail: targetEntityKey ? `${key}=${active.amount}@${targetEntityKey}` : `${key}=${active.amount}`, effectId: active.id, stat: effect.Stat, value: active.amount, valueType: effect.Type === 'CostChange' ? normalizeCostChangeValueType(effect.ValueType) : undefined, uses: effect.Type === 'CostChange' ? active.uses : undefined, expiresAt })
       }
-      const active: ActiveEffect = { id: this.state.nextId++, targetId, ...(effectPart ? { part: effectPart } : {}), sourceId: pending.issuerId, skillRef: pending.skillRef, effect, key, expiresAt, uses: effect.Uses ?? (effect.Type === 'CostChange' ? 1 : Number.POSITIVE_INFINITY), stacks: 1, amount }
-      this.active.push(active)
-      if (runtime) this.applyRuntimeEffect(runtime, active, frame, runtimes)
-      this.audit.push({ frame, issuerId: pending.issuerId, targetIds: [targetId], skillRef: pending.skillRef, effectIndex: pending.effectIndex, effectType: effect.Type, action: 'applied', detail: `${key}=${active.amount}`, effectId: active.id, stat: effect.Stat, value: active.amount, valueType: effect.Type === 'CostChange' ? normalizeCostChangeValueType(effect.ValueType) : undefined, uses: effect.Type === 'CostChange' ? active.uses : undefined, expiresAt })
       if (effect.Type === 'Buff' && pending.skillRef.kind === 'ex' && targetId === pending.issuerId && expiresAt != null) {
         this.maybeApplySelfExBuffSs(pending.issuerId, frame, expiresAt, runtimes)
       }
@@ -715,7 +786,7 @@ export class EffectExecutor {
       return
     }
 
-    // 2. 释放帧锁定的多目标有序命中：逐目标使用真实面板，分列直伤与传伤，缺失面板不补零
+    // 2. 释放帧锁定的多目标有序命中：逐目标使用真实面板与独立减益，按整次施放命中序号应用衰减/主次倍率，分列直伤与传伤，缺失面板不补零
     if (
       this.env?.damage?.enabled &&
       isDamageType &&
@@ -726,10 +797,15 @@ export class EffectExecutor {
     ) {
       const student = this.students.get(pending.issuerId)
       const attackerBuffs = snapshotDamageStats(this.active, pending.issuerId)
-      const enemyBuffs = snapshotDamageStats(this.active, -1)
       const preBattle = this.preBattleByStudent?.get(pending.issuerId)
+      const orderedRule = resolveOrderedHitEffectRule(pending.issuerId, pending.skillRef, pending.effectIndex, effect)
+      const matchedTargets = filterLockedTargetsByRule(pending.lockedTargets, orderedRule.filter)
 
-      for (const locked of pending.lockedTargets) {
+      for (const locked of matchedTargets) {
+        const enemyBuffs = snapshotDamageStats(this.active, -1, undefined, locked.entityKey)
+        const effectiveScale = orderedRule.scaleMultiplier
+          ? value * orderedRule.scaleMultiplier(locked.hitOrder)
+          : value
         const incompleteReason =
           locked.statResolution.status !== 'complete'
             ? `缺少目标面板字段：${locked.statResolution.missingFields.join('、')}`
@@ -737,7 +813,7 @@ export class EffectExecutor {
               ? `目标 ${locked.targetId} 技能资格待核`
               : undefined
 
-        const damage = !student
+        const rawDamage = !student
           ? { status: 'unsupported' as const, reasons: ['仅统计出战角色对敌方目标的伤害'] }
           : incompleteReason
             ? { status: 'unsupported' as const, reasons: [incompleteReason] }
@@ -746,12 +822,16 @@ export class EffectExecutor {
                 env: this.env,
                 config: this.env.damage,
                 pending,
-                scale: value,
+                scale: effectiveScale,
                 attackerBuffs,
                 enemyBuffs,
                 preBattle,
                 targetStatsOverride: locked.statResolution.stats,
               })
+        const damage =
+          rawDamage.status === 'estimated' && orderedRule.warning && locked.hitOrder >= 1
+            ? { ...rawDamage, warnings: [...rawDamage.warnings, orderedRule.warning] }
+            : rawDamage
 
         const primaryTransfer = locked.transfers[0]
         const transferredExpected =

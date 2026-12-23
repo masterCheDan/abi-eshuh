@@ -13,6 +13,7 @@ import type { NormalAttack, NormalAttackEffect, Student } from '../../types/stud
 import type { PreBattleStudentStats } from '../../domain/characterStats'
 import { OIL_CRAB_DRUM_ASPD_BUFF_COEFF } from '../../domain/oilCrab'
 import {
+  buildPhaseEntityKey,
   findTargetInPhase,
   getBossDifficultyCatalog,
   getPropagationRules,
@@ -466,7 +467,11 @@ export class NormalAttackDamageTracker {
       }
     }
 
-    const enemyBuffs = snapshotDamageStats(this.active, -1, crab?.part)
+    const aaEntityKey =
+      resolvedAaTargetId && resolvedAaPhaseIndex !== undefined
+        ? buildPhaseEntityKey(this.env.bossId, resolvedAaPhaseIndex, resolvedAaTargetId)
+        : undefined
+    const enemyBuffs = snapshotDamageStats(this.active, -1, crab?.part, aaEntityKey)
     const preBattle = this.preBattleByStudent?.get(student.Id)
     const level = enhanced ? this.formation.passiveSkillLevels?.[aa.slotIndex] ?? 10
       : this.formation.skillLevels?.[aa.slotIndex] ?? 5

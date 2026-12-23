@@ -20,7 +20,7 @@ const KEEP_EFFECT_KEYS = new Set([
   'Type', 'ApplyFrame', 'Duration', 'Scale', 'Hits', 'Target', 'Stat', 'Value', 'Period',
   'SummonId', 'Chance', 'Condition', 'StackLabel', 'StackSame',
   'Block', 'CriticalCheck', 'Channel', 'Icon', 'Key', 'CasterStat', 'ExtraStatSource', 'ExtraStatRate',
-  'ValueType', 'Uses', 'DescParamId',
+  'ValueType', 'Uses', 'DescParamId', 'TargetCount',
 ])
 
 const EQUIPMENT_CATEGORIES = new Set([
@@ -70,6 +70,7 @@ function cleanEx(skill: RawSkill | undefined | null): Record<string, unknown> | 
     Range: skill.Range ?? 0,
     Radius: skill.Radius ?? null,
     Icon: skill.Icon ?? '',
+    ...(typeof skill.TargetCount === 'string' ? { TargetCount: skill.TargetCount } : {}),
     Effects: cleanEffects(skill.Effects),
   }
   if (Array.isArray(skill.ExtraSkills)) {
@@ -85,6 +86,7 @@ function cleanEx(skill: RawSkill | undefined | null): Record<string, unknown> | 
         Range: es.Range ?? 0,
         Radius: es.Radius ?? null,
         Icon: es.Icon ?? '',
+        ...(typeof es.TargetCount === 'string' ? { TargetCount: es.TargetCount } : {}),
         Effects: cleanEffects(es.Effects),
       }
     })
@@ -102,6 +104,7 @@ function cleanPublic(skill: RawSkill | undefined | null): Record<string, unknown
     Range: skill.Range ?? 0,
     Radius: skill.Radius ?? null,
     Icon: skill.Icon ?? '',
+    ...(typeof skill.TargetCount === 'string' ? { TargetCount: skill.TargetCount } : {}),
     Effects: cleanEffects(skill.Effects),
   }
 }
@@ -113,6 +116,7 @@ function cleanPassive(skill: RawSkill | undefined | null): Record<string, unknow
     Desc: skill.Desc ?? '',
     Parameters: skill.Parameters ?? [],
     Icon: skill.Icon ?? '',
+    ...(typeof skill.TargetCount === 'string' ? { TargetCount: skill.TargetCount } : {}),
     Effects: cleanEffects(skill.Effects),
   }
 }

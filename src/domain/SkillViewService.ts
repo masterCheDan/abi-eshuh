@@ -9,6 +9,7 @@ import type { SquadSlot } from '../types/squad'
 import type { SkillRef } from './types'
 import { rules } from './rules/GameRules'
 import type { TargetSpec } from './types'
+import { resolveSkillMaxTotalHits } from './multiTarget'
 
 export interface TargetOptionView {
   id: number
@@ -22,6 +23,8 @@ export interface SkillView {
   cost: number
   duration: number
   targeting: TargetSpec
+  /** 技能级最大总目标数（如明确 SingleTarget 技能为 1；MultiTarget/范围技能为 undefined）。 */
+  maxTargetHits?: number
   availableTargets: TargetOptionView[]
   isManualTarget: boolean
   /** 可选的 UI 提示文案（机制驱动，如好友选择说明）。 */
@@ -67,6 +70,7 @@ export function getExSkillView(
       cost: extra.Cost[exLevel - 1] ?? extra.Cost[0] ?? 0,
       duration: extra.Duration,
       targeting: targetingSpec(policy, false),
+      maxTargetHits: resolveSkillMaxTotalHits(student, ref),
       availableTargets: squadTargetOptions(squad, { includeEnemy: policy === 'select-any' || policy === 'mixed' }, enemyLabel),
       isManualTarget: rules.targeting.requiresManualTarget(extra.Effects),
     }
@@ -104,6 +108,7 @@ export function getExSkillView(
     cost: ex.Cost[exLevel - 1] ?? ex.Cost[0] ?? 0,
     duration: ex.Duration,
     targeting: targetingSpec(policy, overload),
+    maxTargetHits: resolveSkillMaxTotalHits(student, ref),
     availableTargets: squadTargetOptions(squad, { mainOnly: overload, includeEnemy }, enemyLabel),
     isManualTarget: rules.targeting.requiresManualTarget(effects),
   }

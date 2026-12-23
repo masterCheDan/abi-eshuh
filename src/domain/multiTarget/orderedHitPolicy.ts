@@ -1,0 +1,167 @@
+/**
+ * Ordered Multi-Target Hit Policy (Step 4).
+ *
+ * Maps a skill's effect index to which expanded hit indices (`hitOrder` 0..N-1)
+ * it applies to, and any per-hit scale attenuation across the entire cast.
+ *
+ * Uses raw unrounded skill scales from local student data; never fabricates numbers.
+ */
+
+import type { SkillEffect, Student } from '../../types/student'
+import type { SkillRef } from '../../engine/model/types'
+import type { LockedHitTarget } from './types'
+
+export type EffectHitFilter =
+  | { readonly kind: 'all' }
+  | { readonly kind: 'primary_only' }
+  | { readonly kind: 'secondary_only' }
+
+export interface OrderedHitEffectRule {
+  readonly filter: EffectHitFilter
+  /** Optional multiplier applied to raw effect scale by 0-based `hitOrder`. */
+  readonly scaleMultiplier?: (hitOrder: number) => number
+  /** Optional data-conflict or mechanic warning appended to estimated damage warnings. */
+  readonly warning?: string
+}
+
+const HARUNA_EX_CONFLICT_WARNING =
+  '晴奈 EX 衰减暂按本地中文描述（每贯穿 1 名目标减少 10%，最多减少 30% 即最低保留 70%）；外文资料载最低剩余 30%，第 5 目标起数据待核。'
+
+/**
+ * Resolves how a single skill effect applies across an ordered list of expanded targets.
+ *
+ * Verified student rules (against public/data/students.min.json):
+ * - 10002 晴奈 (Haruna) EX: piercing decay -10% per subsequent target, floor 70% (Chinese text; conflict flagged).
+ * - 10097 萌绘（泳装）(Moe Swimsuit) EX: Effects[0] primary only (1892% @ Lv5), Effects[1] secondary only (378% @ Lv5).
+ * - 10101 纱织（泳装）(Saori Swimsuit) EX: Effects[0] primary only (1083% @ Lv5), Effects[1] secondary only (159% @ Lv5), Effects[2] Chill DoT primary only (577% @ Lv5).
+ * - 10118 望 (Nozomi) EX: Effects[0] primary only, Effects[1] secondary only.
+ * - 10000 阿露 (Aru) EX/NS: Effects[0] primary only (direct), Effects[1] all targets (circle splash).
+ * - 10099 星野（临战·进攻）EX: Effects[0]/[2] primary only, Effects[1]/[3] all targets (circle splash).
+ */
+export function resolveOrderedHitEffectRule(
+  studentId: number,
+  skillRef: SkillRef,
+  effectIndex: number,
+  effect: SkillEffect,
+): OrderedHitEffectRule {
+  // 10002 晴奈（普通）EX：直线贯穿，每后一个目标 -10%，暂按中文描述最多减 30%（最低保留 70%）
+  if (studentId === 10002 && skillRef.kind === 'ex' && effectIndex === 0 && effect.Type === 'Damage') {
+    return {
+      filter: { kind: 'all' },
+      scaleMultiplier: (hitOrder) => Math.max(0.7, 1 - 0.1 * Math.max(0, hitOrder)),
+      warning: HARUNA_EX_CONFLICT_WARNING,
+    }
+  }
+
+  // 10097 萌绘（泳装）EX：主目标 1892%（Effects[0]），周围其他目标 378%（Effects[1]），互斥
+  if (studentId === 10097 && skillRef.kind === 'ex') {
+    if (effectIndex === 0) return { filter: { kind: 'primary_only' } }
+    if (effectIndex === 1) return { filter: { kind: 'secondary_only' } }
+  }
+
+  // 10101 纱织（泳装）EX：主目标 1083%（Effects[0]）+ 仅主目标寒冷 577%（Effects[2]），其他目标 159%（Effects[1]）
+  if (studentId === 10101 && skillRef.kind === 'ex') {
+    if (effectIndex === 0) return { filter: { kind: 'primary_only' } }
+    if (effectIndex === 1) return { filter: { kind: 'secondary_only' } }
+    if (effectIndex === 2) return { filter: { kind: 'primary_only' } }
+  }
+
+  // 10118 望 EX：主目标（Effects[0]）与其他目标（Effects[1]）互斥
+  if (studentId === 10118 && skillRef.kind === 'ex') {
+    if (effectIndex === 0) return { filter: { kind: 'primary_only' } }
+    if (effectIndex === 1) return { filter: { kind: 'secondary_only' } }
+  }
+
+  // 10000 阿露 EX / NS：Effects[0] 仅主目标直击，Effects[1] 主目标+周围圆形溅射
+  if (studentId === 10000 && (skillRef.kind === 'ex' || skillRef.kind === 'public' || skillRef.kind === 'gear_public')) {
+    if (effectIndex === 0) return { filter: { kind: 'primary_only' } }
+    if (effectIndex === 1) return { filter: { kind: 'all' } }
+  }
+
+  // 10099 星野（临战·进攻）EX：Effects[0]/[2] 仅主目标直击，Effects[1]/[3] 主目标+周围圆形溅射
+  if (studentId === 10099 && skillRef.kind === 'ex') {
+    if (effectIndex === 0 || effectIndex === 2) return { filter: { kind: 'primary_only' } }
+    if (effectIndex === 1 || effectIndex === 3) return { filter: { kind: 'all' } }
+  }
+
+  // 通用规则：显式标记 SingleTarget 的持续伤害（如寒冷/中毒单体附加）仅作用于主目标
+  if (
+    effect.Type === 'DamageDebuff' &&
+    (effect as SkillEffect & { TargetCount?: string }).TargetCount === 'SingleTarget'
+  ) {
+    return { filter: { kind: 'primary_only' } }
+  }
+
+  return { filter: { kind: 'all' } }
+}
+
+export function filterLockedTargetsByRule(
+  targets: readonly LockedHitTarget[],
+  filter: EffectHitFilter,
+): readonly LockedHitTarget[] {
+  if (filter.kind === 'all') return targets
+  if (filter.kind === 'primary_only') return targets.filter((t) => t.hitOrder === 0)
+  return targets.filter((t) => t.hitOrder > 0)
+}
+
+function isSelfOnlyEffect(effect: SkillEffect): boolean {
+  const t = effect.Target
+  if (!t) return false
+  if (typeof t === 'string') return t === 'Self'
+  return t.length > 0 && t.every((item) => item === 'Self')
+}
+
+/**
+ * Resolves the skill-level maximum total target hits (`maxTotalHits`) from real student skill metadata.
+ *
+ * - Explicitly returns `1` when the skill has `TargetCount === 'SingleTarget'` (e.g. Maki EX, Haruna NS),
+ *   even when the skill also contains a Self buff alongside the single enemy hit.
+ * - Returns `undefined` for `MultiTarget`, AoE skills with `Radius`, or special multi-hit skills.
+ * - Falls back to non-Self effect-level `TargetCount === 'SingleTarget'` only when skill-level `TargetCount`
+ *   is omitted and the skill has no AoE `Radius`.
+ */
+export function resolveSkillMaxTotalHits(
+  student: Student | null | undefined,
+  skillRef?: SkillRef,
+): number | undefined {
+  if (!student) return undefined
+  const ref = skillRef ?? { kind: 'ex' as const }
+  const skillObj = (() => {
+    switch (ref.kind) {
+      case 'ex':
+        return student.Skills.E
+      case 'extra_ex': {
+        const extras = student.Skills.E.ExtraSkills ?? []
+        return extras.find((e) => (ref.extraSkillId ? e.Id === ref.extraSkillId : e === extras[ref.extraSkillIndex ?? 0])) ?? null
+      }
+      case 'public':
+        return student.Skills.P
+      case 'gear_public':
+        return student.Skills.G ?? student.Skills.P
+      case 'passive':
+        return student.Skills.PS
+      case 'weapon_passive':
+        return student.Skills.WP ?? student.Skills.PS
+      case 'extra_passive':
+        return student.Skills.EP
+      default:
+        return null
+    }
+  })()
+
+  if (!skillObj) return undefined
+  if (skillObj.TargetCount === 'SingleTarget') return 1
+  if (skillObj.TargetCount === 'MultiTarget') return undefined
+
+  const hasRadius = 'Radius' in skillObj && Array.isArray(skillObj.Radius) && skillObj.Radius.length > 0
+  if (hasRadius) return undefined
+
+  const nonSelfEffects = skillObj.Effects.filter((e) => !isSelfOnlyEffect(e))
+  if (
+    nonSelfEffects.length > 0 &&
+    nonSelfEffects.every((e) => e.TargetCount === 'SingleTarget')
+  ) {
+    return 1
+  }
+  return undefined
+}

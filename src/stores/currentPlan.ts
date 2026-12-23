@@ -7,7 +7,7 @@ import { useDamageStore } from './useDamageStore'
 import { useMultiTargetStore } from './useMultiTargetStore'
 import { OIL_CRAB_BOSS_ID, isOilCrabConfigEmpty, useOilCrabStore } from './useOilCrabStore'
 import { defaultDamageConfig } from '../domain/damage'
-import { resolvePhaseAtFrame, validateTargetGroups, type SkillActionKind } from '../domain/multiTarget'
+import { resolvePhaseAtFrame, resolveSkillMaxTotalHits, validateTargetGroups, type SkillActionKind } from '../domain/multiTarget'
 import type { SquadSlot } from '../types/squad'
 import type { NsSuggestion, StudentLane } from '../types/timeline'
 
@@ -45,12 +45,13 @@ export function currentPlanSnapshot() {
               skill.startFrame,
             )
             const action: SkillActionKind = skill.type === 'ex' ? 'EX' : skill.type === 'ns' ? 'NS' : 'SS'
+            const maxTotalHits = resolveSkillMaxTotalHits(lane.student, skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' : skill.type === 'ns' ? 'public' : 'extra_passive' })
             const check = validateTargetGroups(
               boss.selectedBossId,
               boss.selectedDifficulty,
               phase,
               skill.targetGroups,
-              { action, interaction: skill.targetInteraction ?? 'attack' },
+              { action, interaction: skill.targetInteraction ?? 'attack', maxTotalHits },
             )
             if (check.valid) return skill
             return {

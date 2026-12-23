@@ -11,6 +11,7 @@ import { useBossStore } from '../../stores/useBossStore'
 import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
 import {
   resolvePhaseAtFrame,
+  resolveSkillMaxTotalHits,
   validateTargetGroups,
   type TargetGroupEntry,
 } from '../../domain/multiTarget'
@@ -236,7 +237,10 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
     const isOilCrab = selectedBossId === OIL_CRAB_BOSS_ID
     const simulation = useSimulationStore((s) => s.result)
     const activeSummons = useMemo(() => activeSummonsAtFrame(simulation?.effectAudit, 0), [simulation?.effectAudit])
-    const ref = gearLevel > 0 && student.Skills.G ? { kind: 'gear_public' } as const : { kind: 'public' } as const
+    const ref = useMemo(
+        () => (gearLevel > 0 && student.Skills.G ? ({ kind: 'gear_public' } as const) : ({ kind: 'public' } as const)),
+        [gearLevel, student.Skills.G],
+    )
     const scheduling = useNsSchedulingStore(s => s.config)
     const setStudentMode = useNsSchedulingStore(s => s.setStudentMode)
     const setStudentTarget = useNsSchedulingStore(s => s.setStudentTarget)
@@ -258,14 +262,16 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
     const showMultiTargetPicker = !automatic && selectedBossId > 0 && !isOilCrab && (
         targetsEnemy || nsInteraction === 'heal' || nsInteraction === 'shield' || nsInteraction === 'buff'
     )
+    const nsMaxTotalHits = useMemo(() => resolveSkillMaxTotalHits(student, ref), [student, ref])
     const nsGroupsValid = useMemo(() => {
         if (!showMultiTargetPicker || targetGroups.length === 0) return true
         const phase = resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, 0)
         return validateTargetGroups(selectedBossId, selectedDifficulty, phase, targetGroups, {
             action: 'NS',
             interaction: nsInteraction,
+            maxTotalHits: nsMaxTotalHits,
         }).valid
-    }, [showMultiTargetPicker, targetGroups, mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, selectedBossId, selectedDifficulty, nsInteraction])
+    }, [showMultiTargetPicker, targetGroups, mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, selectedBossId, selectedDifficulty, nsInteraction, nsMaxTotalHits])
 
     const handleAddNs = () => {
         if (automatic || !nsGroupsValid) return
@@ -390,6 +396,21 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
                         />
                     </div>
                 ) : <FixedTarget policy={policy} t={t} />}
+                {showMultiTargetPicker && (
+                    <div className="mt-1.5">
+                        <MultiTargetGroupPicker
+                            bossId={selectedBossId}
+                            difficulty={selectedDifficulty}
+                            frame={0}
+                            action="NS"
+                            interaction={nsInteraction}
+                            value={targetGroups}
+                            onChange={setTargetGroups}
+                            maxTotalHits={nsMaxTotalHits}
+                            compact
+                        />
+                    </div>
+                )}
             </div>
             <div className="flex items-center justify-end gap-1.5 px-3 pb-2.5 pt-1">
                 <button

@@ -107,9 +107,9 @@ export function inspectNsScheduling(student, gearLevel, catalog, version = catal
     if (reviewed.group === 'ex_target_buff' && (trigger?.kind !== 'ex_count' || trigger.scope !== 'self' || trigger.count !== 1 || trigger.phase !== 'started' || !trigger.regularOnly)) reasons.push('EX 目标继承规则不匹配')
     if (!durationsAreValid(reviewed, skill.Effects)) reasons.push('按等级持续时间配置无效')
     if (version < 2) {
-      const allowedSkillFields = ['Name', 'Desc', 'Parameters', 'Duration', 'Range', 'Radius', 'Icon', 'Effects']
+      const allowedSkillFields = ['Name', 'Desc', 'Parameters', 'Duration', 'Range', 'Radius', 'Icon', 'TargetCount', 'Effects']
       if (Object.keys(skill).some(key => !allowedSkillFields.includes(key))) reasons.push('技能包含未审查的分支或额外字段，需要重新登记')
-      const allowedFields = ['Type', 'Stat', 'Target', 'Value', 'Channel', 'Duration', 'ApplyFrame', ...(staged ? ['StackLabel'] : [])]
+      const allowedFields = ['Type', 'Stat', 'Target', 'TargetCount', 'Value', 'Channel', 'Duration', 'ApplyFrame', ...(staged ? ['StackLabel'] : [])]
       if (!Array.isArray(reviewed.stats) || !reviewed.stats.length
         || !Array.isArray(skill.Effects) || skill.Effects.length !== reviewed.stats.length || skill.Effects.some((effect, index) => {
           if (!effect || typeof effect !== 'object') return true

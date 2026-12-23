@@ -37,9 +37,21 @@ const BOSS_DB = bossesJson as unknown as Record<string, BossData>
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
 
 /** Snapshot only effects currently alive at this precise application point. */
-export function snapshotDamageStats(active: readonly ActiveEffect[], targetId: number, part?: CrabPart): Record<string, number> {
+export function snapshotDamageStats(
+  active: readonly ActiveEffect[],
+  targetId: number,
+  part?: CrabPart,
+  targetEntityKey?: string,
+): Record<string, number> {
   const stats: Record<string, number> = {}
-  for (const item of active) if (item.targetId === targetId && (part == null || item.part == null || item.part === part)) {
+  for (const item of active) {
+    if (item.targetId !== targetId) continue
+    if (part != null && item.part != null && item.part !== part) continue
+    if (targetEntityKey == null) {
+      if (item.targetEntityKey != null) continue
+    } else if (item.targetEntityKey != null && item.targetEntityKey !== targetEntityKey) {
+      continue
+    }
     if (item.effect.Type === 'Buff' && item.effect.Stat) {
       // SchaleDB common.js L7771: WeaponPassive CriticalPoint_Base uses separatedFlat (outerFlat / _BaseOuter).
       const statKey = item.skillRef.kind === 'weapon_passive' && item.effect.Stat === 'CriticalPoint_Base'

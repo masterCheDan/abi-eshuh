@@ -12,6 +12,8 @@ export interface ActiveEffect {
   targetId: EffectTargetId
   /** 多部位 Boss 局部隔离效果的所属部位；共享效果（如属性减益）为 undefined。 */
   part?: CrabPart
+  /** 通用多目标阶段实体隔离键（`${bossId}:P${phase}:${targetId}`）；未指定表示旧全局效果。 */
+  targetEntityKey?: string
   sourceId: number
   skillRef: SkillRef
   effect: SkillEffect
@@ -25,6 +27,7 @@ export interface ActiveEffect {
 export interface ActiveDamageDebuff {
   targetId: EffectTargetId
   part?: CrabPart
+  targetEntityKey?: string
   sourceId: number
   skillRef: SkillRef
   key: string

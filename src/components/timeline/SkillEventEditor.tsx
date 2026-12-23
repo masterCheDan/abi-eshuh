@@ -6,6 +6,7 @@ import { useBossStore } from '../../stores/useBossStore'
 import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
 import {
   resolvePhaseAtFrame,
+  resolveSkillMaxTotalHits,
   validateTargetGroups,
   type SkillActionKind,
   type TargetGroupEntry,
@@ -43,7 +44,9 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
   const crabAction = skillTypeToCrabAction(skill.type, skill.skillRef?.kind)
   const actionKind: SkillActionKind = skill.type === 'ex' ? 'EX' : skill.type === 'ns' ? 'NS' : 'SS'
   const studentForSkill = lanes.find(lane => lane.studentId === skill.studentId)?.student
-  const resolvedForSkill = studentForSkill ? resolveSkill(studentForSkill, skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' : skill.type === 'ns' ? 'public' : 'extra_passive' }) : null
+  const effectiveSkillRef = skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' as const : skill.type === 'ns' ? 'public' as const : 'extra_passive' as const }
+  const resolvedForSkill = studentForSkill ? resolveSkill(studentForSkill, effectiveSkillRef) : null
+  const skillMaxTotalHits = resolveSkillMaxTotalHits(studentForSkill, effectiveSkillRef)
   const interactionKind = skill.targetInteraction ?? inferSkillInteraction(resolvedForSkill?.effects)
   const [reasons, setReasons] = useState<ManualTriggerReason[]>(skill.trigger?.reasons ?? [])
   const [endFrame, setEndFrame] = useState(skill.trigger?.conditionEndFrame?.toString() ?? '')
@@ -68,6 +71,7 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
       const groupCheck = validateTargetGroups(selectedBossId, selectedDifficulty, phaseAtFrame, targetGroups, {
         action: actionKind,
         interaction: interactionKind,
+        maxTotalHits: skillMaxTotalHits,
       })
       if (!groupCheck.valid) {
         const firstErr = groupCheck.issues.find((i) => i.severity === 'error')
@@ -114,6 +118,7 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
             interaction={interactionKind}
             value={targetGroups}
             onChange={setTargetGroups}
+            maxTotalHits={skillMaxTotalHits}
           />
         </div>
       )}

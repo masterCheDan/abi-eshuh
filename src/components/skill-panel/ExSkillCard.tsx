@@ -152,15 +152,16 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
     return true
   }, [totalFrames, ex.Duration, slotIndex, allLanes, gearLevel])
 
+  const exMaxTotalHits = skillView?.maxTargetHits ?? skillView?.targeting.max
   const targetGroupsValid = useMemo(() => {
     if (!showMultiTargetPicker || targetGroups.length === 0) return true
     const phase = resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, totalFrames)
     return validateTargetGroups(selectedBossId, selectedDifficulty, phase, targetGroups, {
       action: 'EX',
       interaction: skillInteraction,
-      maxTotalHits: skillView?.targeting.max,
+      maxTotalHits: exMaxTotalHits,
     }).valid
-  }, [showMultiTargetPicker, targetGroups, mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, totalFrames, selectedBossId, selectedDifficulty, skillInteraction, skillView?.targeting.max])
+  }, [showMultiTargetPicker, targetGroups, mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, totalFrames, selectedBossId, selectedDifficulty, skillInteraction, exMaxTotalHits])
 
   const canAct = selected && isTimeValid && hasEnoughCost && targetGroupsValid
   const canDrag = selected && targetGroupsValid
@@ -296,7 +297,7 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
             interaction={skillInteraction}
             value={targetGroups}
             onChange={setTargetGroups}
-            maxTotalHits={skillView?.targeting.max}
+            maxTotalHits={exMaxTotalHits}
           />
         </div>
       )}

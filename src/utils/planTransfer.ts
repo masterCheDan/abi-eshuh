@@ -12,7 +12,10 @@ import { isDamageConfig, type DamageConfig } from '../domain/damage'
 import {
   getBossDifficultyCatalog,
   migrateLegacySnapshotToV8,
+  resolvePhaseAtFrame,
+  resolveSkillMaxTotalHits,
   validateSnapshotV8,
+  validateTargetGroups,
   type MultiTargetTimelineSnapshotV8,
   type RaidDifficulty,
   type SkillActionKind,
@@ -205,6 +208,37 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
         if (!check.valid) {
           const firstErr = check.issues.find((i) => i.severity === 'error')
           throw new Error(firstErr?.message ?? 'v8 多目标配置校验未通过')
+        }
+        // 技能级单体上限校验（如 SingleTarget EX 禁止超过 1 个目标）
+        for (const lane of lanes) {
+          for (const skill of lane.skills) {
+            if (!skill.targetGroups || skill.targetGroups.length === 0) continue
+            const maxTotalHits = resolveSkillMaxTotalHits(
+              lane.student,
+              skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' : skill.type === 'ns' ? 'public' : 'extra_passive' },
+            )
+            if (maxTotalHits === undefined) continue
+            const phase = resolvePhaseAtFrame(
+              multiTarget.startingPhaseIndex,
+              multiTarget.phaseTransitions,
+              skill.startFrame,
+            )
+            const skillCheck = validateTargetGroups(
+              parsed.env.bossId,
+              parsed.env.difficulty,
+              phase,
+              skill.targetGroups,
+              {
+                action: skill.type.toUpperCase() as SkillActionKind,
+                interaction: skill.targetInteraction ?? 'attack',
+                maxTotalHits,
+              },
+            )
+            if (!skillCheck.valid) {
+              const firstErr = skillCheck.issues.find((i) => i.severity === 'error')
+              throw new Error(firstErr?.message ?? '技能目标数量超过单体技能限制')
+            }
+          }
         }
       }
     } else if (major < 8 && getBossDifficultyCatalog(parsed.env.bossId, parsed.env.difficulty)) {
