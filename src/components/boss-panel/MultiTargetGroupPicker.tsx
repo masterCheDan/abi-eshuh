@@ -28,6 +28,8 @@ export interface MultiTargetGroupPickerProps {
   frame: number
   action: SkillActionKind
   interaction: SkillInteractionKind
+  /** Optional multi-interaction list for mixed skills (e.g. Koharu EX: ['attack', 'heal']). */
+  interactions?: readonly SkillInteractionKind[]
   value: readonly TargetGroupEntry[]
   onChange: (groups: TargetGroupEntry[]) => void
   maxTotalHits?: number
@@ -41,6 +43,7 @@ export function MultiTargetGroupPicker({
   frame,
   action,
   interaction,
+  interactions,
   value,
   onChange,
   maxTotalHits,
@@ -59,26 +62,40 @@ export function MultiTargetGroupPicker({
     [bossId, difficulty, phaseIndex],
   )
 
-  const selectable = useMemo(
-    () =>
-      listSelectableTargets(bossId, difficulty, phaseIndex, {
+  const effectiveInteractions = useMemo<readonly SkillInteractionKind[]>(
+    () => (interactions && interactions.length > 0 ? interactions : [interaction]),
+    [interactions, interaction],
+  )
+
+  const selectable = useMemo(() => {
+    const byId = new Map<string, ReturnType<typeof listSelectableTargets>[number]>()
+    for (const inter of effectiveInteractions) {
+      const items = listSelectableTargets(bossId, difficulty, phaseIndex, {
         action,
-        interaction,
-        factions: factionsForInteraction(interaction),
+        interaction: inter,
+        factions: factionsForInteraction(inter),
         includeUnverifiedForManual: true,
         requireDirectSelectable: true,
-      }),
-    [bossId, difficulty, phaseIndex, action, interaction],
-  )
+      })
+      for (const item of items) {
+        const existing = byId.get(item.entry.id)
+        if (!existing || (existing.eligibility.status !== 'allowed' && item.eligibility.status === 'allowed')) {
+          byId.set(item.entry.id, item)
+        }
+      }
+    }
+    return [...byId.values()]
+  }, [bossId, difficulty, phaseIndex, action, effectiveInteractions])
 
   const validation = useMemo(() => {
     if (value.length === 0) return null
     return validateTargetGroups(bossId, difficulty, phaseIndex, value, {
       action,
       interaction,
+      interactions: effectiveInteractions,
       maxTotalHits,
     })
-  }, [bossId, difficulty, phaseIndex, value, action, interaction, maxTotalHits])
+  }, [bossId, difficulty, phaseIndex, value, action, interaction, effectiveInteractions, maxTotalHits])
 
   if (!phaseCatalog || selectable.length === 0) return null
 

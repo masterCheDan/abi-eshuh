@@ -29,6 +29,8 @@ import type {
 export interface TargetGroupValidationConstraints {
   readonly action: SkillActionKind
   readonly interaction: SkillInteractionKind
+  /** Optional multi-interaction list for mixed skills (e.g. Koharu EX ['attack', 'heal']). */
+  readonly interactions?: readonly SkillInteractionKind[]
   /** Maximum total hits allowed by the skill itself (e.g. 1 for single-target skills). */
   readonly maxTotalHits?: number
   readonly requireDirectSelectable?: boolean
@@ -223,9 +225,19 @@ export function validateTargetGroups(
       continue
     }
 
-    const elig = evaluateTargetEligibility(entry, constraints.action, constraints.interaction, {
-      requireDirectSelectable: constraints.requireDirectSelectable,
-    })
+    const interactionsToCheck =
+      constraints.interactions && constraints.interactions.length > 0
+        ? constraints.interactions
+        : [constraints.interaction]
+    const eligResults = interactionsToCheck.map((inter) =>
+      evaluateTargetEligibility(entry, constraints.action, inter, {
+        requireDirectSelectable: constraints.requireDirectSelectable,
+      }),
+    )
+    const elig =
+      eligResults.find((r) => r.status === 'allowed') ??
+      eligResults.find((r) => r.status === 'unverified') ??
+      eligResults[0]
     if (elig.status === 'forbidden') {
       issues.push({
         code: 'target_ineligible',
@@ -540,7 +552,11 @@ export function validateSnapshotV8(snapshot: unknown): SnapshotValidationResult 
           catalog.difficulty,
           phaseAtCast,
           ev.groups,
-          { action: ev.action, interaction: ev.interaction },
+          {
+            action: ev.action,
+            interaction: ev.interaction,
+            ...(ev.interactions && ev.interactions.length > 0 ? { interactions: ev.interactions } : {}),
+          },
         )
         for (const gi of groupCheck.issues) {
           issues.push({

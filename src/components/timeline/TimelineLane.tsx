@@ -8,7 +8,8 @@ import { useThemeStore } from '../../stores/useThemeStore'
 import { useBossStore } from '../../stores/useBossStore'
 import { OIL_CRAB_BOSS_ID, useOilCrabStore } from '../../stores/useOilCrabStore'
 import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
-import { resolvePhaseAtFrame, resolveSkillMaxTotalHits, validateTargetGroups, type SkillActionKind } from '../../domain/multiTarget'
+import { inferSkillInteractions, resolvePhaseAtFrame, resolveSkillMaxTotalHits, validateTargetGroups, type SkillActionKind } from '../../domain/multiTarget'
+import { resolveSkill } from '../../engine/system/SkillResolver'
 import { formatTargetGroupsSummary } from '../boss-panel/multiTargetGroupUtils'
 import { getOilCrabI18n } from '../boss-panel/oilCrabI18n'
 import {
@@ -383,7 +384,9 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
           frame,
         )
         const actionKind: SkillActionKind = moved.type === 'ex' ? 'EX' : moved.type === 'ns' ? 'NS' : 'SS'
-        const movedMaxHits = resolveSkillMaxTotalHits(student, moved.skillRef ?? { kind: moved.type === 'ex' ? 'ex' : moved.type === 'ns' ? 'public' : 'extra_passive' })
+        const movedRef = moved.skillRef ?? { kind: moved.type === 'ex' ? 'ex' as const : moved.type === 'ns' ? 'public' as const : 'extra_passive' as const }
+        const movedMaxHits = resolveSkillMaxTotalHits(student, movedRef)
+        const movedEffects = student ? resolveSkill(student, movedRef)?.effects : undefined
         const check = validateTargetGroups(
           selectedBossId,
           selectedDifficulty,
@@ -392,6 +395,7 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
           {
             action: actionKind,
             interaction: moved.targetInteraction ?? 'attack',
+            ...(movedEffects ? { interactions: inferSkillInteractions(movedEffects) } : {}),
             maxTotalHits: movedMaxHits,
           },
         )
@@ -474,7 +478,9 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
           mtConfig.phaseTransitions,
           finalFrame,
         )
-        const dropMaxHits = resolveSkillMaxTotalHits(student, dragged.skillRef ?? { kind: 'ex' })
+        const dropRef = dragged.skillRef ?? { kind: 'ex' as const }
+        const dropMaxHits = resolveSkillMaxTotalHits(student, dropRef)
+        const dropEffects = student ? resolveSkill(student, dropRef)?.effects : undefined
         const check = validateTargetGroups(
           selectedBossId,
           selectedDifficulty,
@@ -483,6 +489,7 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
           {
             action: 'EX',
             interaction: dragged.targetInteraction ?? 'attack',
+            ...(dropEffects ? { interactions: inferSkillInteractions(dropEffects) } : {}),
             maxTotalHits: dropMaxHits,
           },
         )
@@ -541,7 +548,9 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
           frame,
         )
         const actionKind: SkillActionKind = dragged.type === 'ns' ? 'NS' : 'SS'
-        const dropMaxHits = resolveSkillMaxTotalHits(student, dragged.skillRef ?? { kind: dragged.type === 'ns' ? 'public' : 'extra_passive' })
+        const dropRef = dragged.skillRef ?? { kind: dragged.type === 'ns' ? 'public' as const : 'extra_passive' as const }
+        const dropMaxHits = resolveSkillMaxTotalHits(student, dropRef)
+        const dropEffects = student ? resolveSkill(student, dropRef)?.effects : undefined
         const check = validateTargetGroups(
           selectedBossId,
           selectedDifficulty,
@@ -550,6 +559,7 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
           {
             action: actionKind,
             interaction: dragged.targetInteraction ?? 'attack',
+            ...(dropEffects ? { interactions: inferSkillInteractions(dropEffects) } : {}),
             maxTotalHits: dropMaxHits,
           },
         )

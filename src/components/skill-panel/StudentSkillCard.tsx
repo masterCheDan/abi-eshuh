@@ -10,6 +10,8 @@ import { SkillIcon } from './SkillIcon'
 import { useBossStore } from '../../stores/useBossStore'
 import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
 import {
+  findTargetInPhase,
+  inferSkillInteractions,
   resolvePhaseAtFrame,
   resolveSkillMaxTotalHits,
   validateTargetGroups,
@@ -253,6 +255,8 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
     const activeEligibility = rules.nsScheduling.eligibility(student, gearLevel, scheduling.ruleVersion)
     const policy = rules.targeting.policy(ns.Effects)
     const nsInteraction = useMemo(() => inferSkillInteraction(ns.Effects), [ns.Effects])
+    const nsInteractions = useMemo(() => inferSkillInteractions(ns.Effects), [ns.Effects])
+    const nsHasAllyInteraction = nsInteractions.some((i) => i === 'heal' || i === 'shield' || i === 'buff')
     const needsAutoTarget = !eligibility.inheritExTarget && (policy === 'formation' || policy === 'select-ally' || policy === 'select-any')
     const autoTargetIds = scheduling.nsTargets?.[slotIndex] ?? []
     const selectedTargetIds = resolvedTargetIds(policy, student.Id, targetIds)
@@ -260,18 +264,28 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
     const showOilCrabPicker = isOilCrab && targetsEnemy
     const effectiveCrabTarget = showOilCrabPicker ? crabTarget : undefined
     const showMultiTargetPicker = !automatic && selectedBossId > 0 && !isOilCrab && (
-        targetsEnemy || nsInteraction === 'heal' || nsInteraction === 'shield' || nsInteraction === 'buff'
+        targetsEnemy || nsHasAllyInteraction || nsInteractions.includes('cc')
     )
+    const nsPhaseAtStart = resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, 0)
+    const isDeviceOnlyAllyNs =
+        targetGroups.length > 0 &&
+        nsHasAllyInteraction &&
+        targetIds.length === 0 &&
+        targetGroups.every((g) => {
+            const entry = findTargetInPhase(selectedBossId, selectedDifficulty, nsPhaseAtStart, g.targetId)
+            return Boolean(entry && (entry.faction === 'ally' || (entry.faction === 'device' && entry.eligibility.interactions.attack === 'forbidden')))
+        })
+    const nsFinalTargetIds = isDeviceOnlyAllyNs ? [] : selectedTargetIds
     const nsMaxTotalHits = useMemo(() => resolveSkillMaxTotalHits(student, ref), [student, ref])
     const nsGroupsValid = useMemo(() => {
         if (!showMultiTargetPicker || targetGroups.length === 0) return true
-        const phase = resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, 0)
-        return validateTargetGroups(selectedBossId, selectedDifficulty, phase, targetGroups, {
+        return validateTargetGroups(selectedBossId, selectedDifficulty, nsPhaseAtStart, targetGroups, {
             action: 'NS',
             interaction: nsInteraction,
+            interactions: nsInteractions,
             maxTotalHits: nsMaxTotalHits,
         }).valid
-    }, [showMultiTargetPicker, targetGroups, mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, selectedBossId, selectedDifficulty, nsInteraction, nsMaxTotalHits])
+    }, [showMultiTargetPicker, targetGroups, selectedBossId, selectedDifficulty, nsPhaseAtStart, nsInteraction, nsInteractions, nsMaxTotalHits])
 
     const handleAddNs = () => {
         if (automatic || !nsGroupsValid) return
@@ -280,8 +294,8 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
             name: ns.Name,
             startFrame: 0,
             studentId: student.Id,
-            targetId: selectedTargetIds[0] ?? student.Id,
-            targetIds: selectedTargetIds,
+            ...(isDeviceOnlyAllyNs ? {} : { targetId: nsFinalTargetIds[0] ?? student.Id }),
+            targetIds: nsFinalTargetIds,
             targetSummonIds,
             ...(targetGroups.length > 0 ? { targetGroups: structuredClone(targetGroups), targetInteraction: nsInteraction, targetSelectionStatus: 'resolved' as const } : {}),
             ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
@@ -404,6 +418,7 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
                             frame={0}
                             action="NS"
                             interaction={nsInteraction}
+                            interactions={nsInteractions}
                             value={targetGroups}
                             onChange={setTargetGroups}
                             maxTotalHits={nsMaxTotalHits}
@@ -418,7 +433,9 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
                     onDragStart={nsGroupsValid ? (e) => {
                         e.dataTransfer.setData('application/x-skill-block', JSON.stringify({
                             type: 'ns', name: ns.Name, startFrame: 0,
-                            studentId: student.Id, targetId: selectedTargetIds[0] ?? student.Id, targetIds: selectedTargetIds, targetSummonIds,
+                            studentId: student.Id,
+                            ...(isDeviceOnlyAllyNs ? {} : { targetId: nsFinalTargetIds[0] ?? student.Id }),
+                            targetIds: nsFinalTargetIds, targetSummonIds,
                             ...(targetGroups.length > 0 ? { targetGroups: structuredClone(targetGroups), targetInteraction: nsInteraction, targetSelectionStatus: 'resolved' as const } : {}),
                             ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
                             skillRef: ref, triggerSource: 'manual',

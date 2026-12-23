@@ -7,7 +7,9 @@ import type { BossData } from '../../types/boss'
 import type { Student, SkillEffect } from '../../types/student'
 import {
   createCastTargetLock,
+  findTargetInPhase,
   getBossDifficultyCatalog,
+  inferSkillInteractions,
   listSelectableTargets,
   resolveAutoTarget,
   resolvePhaseAtFrame,
@@ -106,6 +108,9 @@ export class EffectScheduler {
     const env = this.executor.getEnv()
     let lockedTargets: readonly LockedHitTarget[] | undefined
     let lockedPhaseIndex: number | undefined
+    let lockedAllyDeviceTargets: readonly LockedHitTarget[] | undefined
+    let lockedEnemyTargets: readonly LockedHitTarget[] | undefined
+    let explicitGroupsInvalidReason: string | undefined
     let effectiveSelectionStatus = intent.targetSelectionStatus
     let effectiveSelectionReason: string | undefined
     const bossData =
@@ -180,6 +185,7 @@ export class EffectScheduler {
       const transitions = env.multiTarget?.phaseTransitions ?? []
       const activePhase = resolvePhaseAtFrame(startPhase, transitions, frame)
       const interaction = intent.targetInteraction ?? 'attack'
+      const skillInteractions = inferSkillInteractions(skill.effects)
       const casterStudent = this.students.get(intent.issuerId)
       const maxTotalHits = resolveSkillMaxTotalHits(casterStudent, skill.ref)
       const validation = validateTargetGroups(
@@ -190,6 +196,7 @@ export class EffectScheduler {
         {
           action: skill.action as SkillActionKind,
           interaction,
+          interactions: skillInteractions,
           maxTotalHits,
         },
       )
@@ -198,6 +205,7 @@ export class EffectScheduler {
         effectiveSelectionReason =
           validation.issues.find((i) => i.severity === 'error')?.message ??
           '目标不合法或已跨阶段，已标待指定'
+        explicitGroupsInvalidReason = effectiveSelectionReason
       } else {
         try {
           const lock = createCastTargetLock({
@@ -215,9 +223,30 @@ export class EffectScheduler {
           })
           lockedTargets = lock.targets
           lockedPhaseIndex = lock.lockedPhaseIndex
+          const allyDevices: LockedHitTarget[] = []
+          const enemies: LockedHitTarget[] = []
+          for (const t of lock.targets) {
+            const entry = findTargetInPhase(env.bossId, catalog.difficulty, lock.lockedPhaseIndex, t.targetId)
+            if (!entry || entry.faction === 'enemy') {
+              enemies.push(t)
+            } else if (entry.faction === 'ally') {
+              allyDevices.push(t)
+            } else {
+              const inter = entry.eligibility.interactions
+              if (inter.heal !== 'forbidden' || inter.shield !== 'forbidden' || inter.buff !== 'forbidden') {
+                allyDevices.push(t)
+              }
+              if (inter.attack !== 'forbidden' || inter.cc !== 'forbidden') {
+                enemies.push(t)
+              }
+            }
+          }
+          if (allyDevices.length > 0) lockedAllyDeviceTargets = allyDevices
+          if (enemies.length > 0) lockedEnemyTargets = enemies
         } catch {
           effectiveSelectionStatus = 'pending_selection'
           effectiveSelectionReason = '目标锁定失败，已标待指定'
+          explicitGroupsInvalidReason = effectiveSelectionReason
         }
       }
     }
@@ -258,7 +287,36 @@ export class EffectScheduler {
         this.audit.push({ frame, issuerId: intent.issuerId, targetIds: [], skillRef: skill.ref, effectIndex, effectType: effect.Type, action: 'rejected', detail: 'formation condition not met' })
         continue
       }
-      const targetIds = this.resolveTargets(effect, intent, effectIndex)
+      // 显式 targetGroups 校验失败（如护盾打供暖器、NS 打 L 红圣遗物/冰柱/便当无人机/炸弹等）：
+      // 伤害类标 pending_selection 不计入总伤；非伤害类（治疗/护盾/增益/控制）直接拒绝，绝不误作用学生/自身/默认敌方。
+      if (explicitGroupsInvalidReason && !['Damage', 'DamageDebuff'].includes(effect.Type)) {
+        this.audit.push({
+          frame,
+          issuerId: intent.issuerId,
+          targetIds: [],
+          skillRef: skill.ref,
+          effectIndex,
+          effectType: effect.Type,
+          action: 'rejected',
+          detail: `multi_target_invalid:${explicitGroupsInvalidReason}`,
+        })
+        continue
+      }
+      const targetIds = this.resolveTargets(effect, intent, effectIndex, lockedAllyDeviceTargets, lockedEnemyTargets)
+      if (targetIds.length === 0) continue
+      const isEnemyEffect =
+        effect.Type === 'Damage' ||
+        effect.Type === 'DamageDebuff' ||
+        rules.targeting.normalizedTargets(effect).includes('Enemy')
+      const effectLockedTargets = lockedTargets
+        ? (isEnemyEffect
+          ? lockedEnemyTargets
+          : lockedAllyDeviceTargets ?? lockedTargets)
+        : undefined
+      if (lockedTargets && isEnemyEffect && (!lockedEnemyTargets || lockedEnemyTargets.length === 0)) {
+        // 混合技能（如小春 EX）本次仅指定了友方装置（如绿圣遗物），敌方伤害块严禁误伤装置或主 Boss
+        continue
+      }
       const valueRowByTarget = this.resolveValueRowByTarget(intent.issuerId, skill.ref, effect, targetIds)
       const pendingEffect: PendingEffect = {
         actionId,
@@ -274,7 +332,7 @@ export class EffectScheduler {
         valueRow,
         ...(crabAction ? { crabAction } : {}),
         ...(intent.crabTarget ? { crabPart: intent.crabTarget } : {}),
-        ...(lockedTargets ? { lockedTargets, lockedPhaseIndex } : {}),
+        ...(effectLockedTargets && effectLockedTargets.length > 0 ? { lockedTargets: effectLockedTargets, lockedPhaseIndex } : {}),
         ...(effectiveSelectionStatus ? { targetSelectionStatus: effectiveSelectionStatus } : {}),
         ...(effectiveSelectionReason ? { targetSelectionReason: effectiveSelectionReason } : {}),
       }
@@ -420,7 +478,13 @@ export class EffectScheduler {
       active.targetId === targetId && active.effect.Type === 'Special' && active.key === key)
   }
 
-  private resolveTargets(effect: SkillEffect, intent: Intent, effectIndex = 0): EffectTargetId[] {
+  private resolveTargets(
+    effect: SkillEffect,
+    intent: Intent,
+    effectIndex = 0,
+    lockedAllyDeviceTargets?: readonly LockedHitTarget[],
+    lockedEnemyTargets?: readonly LockedHitTarget[],
+  ): EffectTargetId[] {
     if (intent.trigger?.source === 'automatic' && intent.type === 'NS_TRIGGER') {
       if (intent.issuerId === 20060) {
         const role = effect.Type === 'Regen' ? 'Supporter'
@@ -433,27 +497,65 @@ export class EffectScheduler {
       }
     }
     const selected = new Set<EffectTargetId>(); const selectors = rules.targeting.normalizedTargets(effect)
+    const hasAllyDeviceTargets = Boolean(lockedAllyDeviceTargets && lockedAllyDeviceTargets.length > 0)
+    const hasEnemyCatalogTargets = Boolean(lockedEnemyTargets && lockedEnemyTargets.length > 0)
+    const addAllyDevices = () => {
+      if (!lockedAllyDeviceTargets) return
+      for (const dev of lockedAllyDeviceTargets) {
+        selected.add(`device:${dev.entityKey}`)
+      }
+    }
     if (!selectors.length) {
-      intent.targetIds.forEach(id => selected.add(id))
+      if (hasAllyDeviceTargets) {
+        addAllyDevices()
+        intent.targetIds.forEach(id => { if (id !== -1) selected.add(id) })
+      } else {
+        intent.targetIds.forEach(id => selected.add(id))
+      }
       intent.targetSummonIds?.forEach(id => selected.add(id))
       resolveSummonRefs(this.state.summons, intent.targetSummonRefs).forEach(id => selected.add(id))
     }
+    const isAoEAllyWithSelf =
+      hasAllyDeviceTargets &&
+      selectors.includes('Self') &&
+      selectors.some((s) => s === 'AllyMain' || s === 'AllySupport' || s === 'Ally' || s === 'Any')
     for (const selector of selectors) {
-      if (selector === 'Self') selected.add(intent.issuerId)
-      else if (selector === 'Enemy') selected.add(-1)
+      if (selector === 'Self') {
+        // 群体友方治疗/增益（如小春 EX Target: ["Self", "AllyMain"]）仅指定友方装置且未勾选自身时，不向自身回退
+        if (isAoEAllyWithSelf && !intent.targetIds.includes(intent.issuerId)) continue
+        selected.add(intent.issuerId)
+      }
+      else if (selector === 'Enemy') {
+        // 若玩家明确仅选择了友方/装置目标而未选敌方，绝不误作用默认敌方 -1
+        if (hasAllyDeviceTargets && !hasEnemyCatalogTargets) continue
+        selected.add(-1)
+      }
       else if (selector === 'Any' || selector === 'Ally') {
-        intent.targetIds.forEach(id => { if (selector === 'Any' || id !== -1) selected.add(id) })
+        if (hasAllyDeviceTargets) {
+          addAllyDevices()
+          // 仅追加玩家显式选中的学生（若未选学生则纯作用于装置，不误作用自身或全体）
+          intent.targetIds.forEach(id => { if (id !== -1) selected.add(id) })
+        } else {
+          intent.targetIds.forEach(id => { if (selector === 'Any' || id !== -1) selected.add(id) })
+        }
         intent.targetSummonIds?.forEach(id => selected.add(id))
         resolveSummonRefs(this.state.summons, intent.targetSummonRefs).forEach(id => selected.add(id))
       }
       else if (selector === 'AllyMain' || selector === 'AllySupport') {
-        for (const id of this.formation.slots) {
-          const student = id == null ? undefined : this.students.get(id)
-          if (id != null && id !== intent.issuerId && student && (selector === 'AllyMain' ? student.SquadType === 'Main' : student.SquadType === 'Support')) selected.add(id)
-        }
-        if (rules.summon.allyBuffIncludesSummon.has(`${intent.issuerId}:${intent.skillRef?.kind ?? ''}`)) {
-          for (const summon of this.state.summons) {
-            if (summon.active) selected.add(summon.instanceId)
+        if (hasAllyDeviceTargets) {
+          // 玩家显式指定了友方装置（如圣遗物、供暖器、拦截塔）：按组作用于对应装置，
+          // 不自动扩散到全队前锋/支援学生；仅在玩家同时显式勾选了学生时附带这些学生。
+          addAllyDevices()
+          intent.targetIds.forEach(id => { if (id !== -1) selected.add(id) })
+        } else {
+          for (const id of this.formation.slots) {
+            const student = id == null ? undefined : this.students.get(id)
+            if (id != null && id !== intent.issuerId && student && (selector === 'AllyMain' ? student.SquadType === 'Main' : student.SquadType === 'Support')) selected.add(id)
+          }
+          if (rules.summon.allyBuffIncludesSummon.has(`${intent.issuerId}:${intent.skillRef?.kind ?? ''}`)) {
+            for (const summon of this.state.summons) {
+              if (summon.active) selected.add(summon.instanceId)
+            }
           }
         }
       }

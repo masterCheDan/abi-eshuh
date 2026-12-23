@@ -124,6 +124,8 @@ export function estimateDamage(input: {
   crab?: CrabState
   /** 释放时锁定的子单位/阶段真实面板（由多目标目录解析，缺失时不补零）。 */
   targetStatsOverride?: ResolvedTargetStats
+  /** 释放时锁定的目标目录 ID（用于已确认机制特例，如 Yesod P2 右柱低难 EX +900% 承伤）。 */
+  targetCatalogId?: string
 }): DamageEstimate {
   const { student, env, config, pending, scale, enemyBuffs: b } = input
   const crab = input.crab ?? (isOilCrabEnv(env)
@@ -249,6 +251,14 @@ export function estimateDamage(input: {
   const crabDamageMultiplier = crab
     ? crab.damageTaken * (kind === 'Ex' ? crab.exMultiplier : 1) * (isWeak ? crab.weakMultiplier : 1)
     : 1
+  // Yesod P2 右柱：N–EX（difficulty <= 4）有 EX 额外 +900% 承伤（即 ×10），INS 起取消。
+  const yesodRightPillarExBonus =
+    env.bossId === 13 &&
+    env.difficulty <= 4 &&
+    kind === 'Ex' &&
+    input.targetCatalogId === 'yesod_right_pillar'
+      ? 10
+      : 1
   const f: DamageFactors = {
     attack,
     scale: scale / 10000,
@@ -268,7 +278,7 @@ export function estimateDamage(input: {
     damageMultiplier: (resolveCombatStat([10000, 0, 1, 0], 'DamageRatio2', a) / 10000)
       * Math.max(0, 1 - (b.DamagedRatio2_Coefficient ?? 0) / 10000)
       * (kind === 'Other' ? 1 : resolveCombatStat([10000, 0, 1, 0], kind === 'Ex' ? 'EnhanceExDamageRate' : 'EnhanceBasicsDamageRate', a) / 10000)
-      * enemy.damageMultiplier * extraMultiplier * crabDamageMultiplier,
+      * enemy.damageMultiplier * extraMultiplier * crabDamageMultiplier * yesodRightPillarExBonus,
   }
   const numericChecks = [
     f.attack, f.scale, f.hitWeight, f.defense, f.defenseMultiplier, f.armorMultiplier,

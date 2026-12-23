@@ -827,6 +827,7 @@ export class EffectExecutor {
                 enemyBuffs,
                 preBattle,
                 targetStatsOverride: locked.statResolution.stats,
+                targetCatalogId: locked.targetId,
               })
         const damage =
           rawDamage.status === 'estimated' && orderedRule.warning && locked.hitOrder >= 1
@@ -876,10 +877,22 @@ export class EffectExecutor {
       return
     }
 
+    const deviceMatch =
+      typeof targetId === 'string' && targetId.startsWith('device:') && pending.lockedTargets
+        ? pending.lockedTargets.find((t) => `device:${t.entityKey}` === targetId)
+        : undefined
+    const deviceCatalogEntry =
+      deviceMatch && this.env && pending.lockedPhaseIndex !== undefined
+        ? findTargetInPhase(this.env.bossId, this.env.difficulty, pending.lockedPhaseIndex, deviceMatch.targetId)
+        : undefined
+
     const entry: EffectLedgerEntry = {
       ...(pending.actionId != null ? { actionId: pending.actionId } : {}),
       effectIndex: pending.effectIndex,
       ...(crab ? { crabPart: crab.part } : {}),
+      ...(deviceMatch ? { targetCatalogId: deviceMatch.targetId, hitOrder: deviceMatch.hitOrder } : {}),
+      ...(deviceCatalogEntry ? { targetCatalogName: deviceCatalogEntry.name } : {}),
+      ...(deviceMatch && pending.lockedPhaseIndex !== undefined ? { lockedPhaseIndex: pending.lockedPhaseIndex } : {}),
       frame,
       issuerId: pending.issuerId,
       targetId,

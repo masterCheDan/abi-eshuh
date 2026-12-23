@@ -11,6 +11,7 @@ import type { NsSchedulingConfig } from '../engine/model/types'
 import { isDamageConfig, type DamageConfig } from '../domain/damage'
 import {
   getBossDifficultyCatalog,
+  inferSkillInteractions,
   migrateLegacySnapshotToV8,
   resolvePhaseAtFrame,
   resolveSkillMaxTotalHits,
@@ -151,7 +152,7 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
         startFrame: e.frame,
         studentId: lane.student.Id,
         targetIds: targets,
-        targetId: targets[0] ?? lane.student.Id,
+        targetId: targets[0] ?? (extras?.targetGroups?.length ? undefined : lane.student.Id),
         ...(extras?.targetGroups ? { targetGroups: structuredClone(extras.targetGroups) } : {}),
         ...(extras?.targetInteraction ? { targetInteraction: extras.targetInteraction } : {}),
         ...(extras?.targetSelectionStatus ? { targetSelectionStatus: extras.targetSelectionStatus } : {}),
@@ -192,16 +193,22 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
           perCastOverrides: multiTarget.perCastOverrides,
           ...(multiTarget.crabConfig ? { crabConfig: multiTarget.crabConfig } : {}),
           events: lanes.flatMap((lane) =>
-            lane.skills.map((skill) => ({
-              eventId: skill.eventId ?? '',
-              studentId: skill.studentId,
-              action: skill.type.toUpperCase() as SkillActionKind,
-              interaction: skill.targetInteraction ?? 'attack',
-              startFrame: skill.startFrame,
-              ...(skill.targetGroups ? { groups: skill.targetGroups } : {}),
-              ...(skill.targetSelectionStatus ? { selectionStatus: skill.targetSelectionStatus } : {}),
-              ...(skill.targetSelectionReason ? { selectionReason: skill.targetSelectionReason } : {}),
-            })),
+            lane.skills.map((skill) => {
+              const effRef = skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' as const : skill.type === 'ns' ? 'public' as const : 'extra_passive' as const }
+              const resolvedEff = lane.student ? resolveSkill(lane.student, effRef)?.effects : undefined
+              const interactions = resolvedEff ? inferSkillInteractions(resolvedEff) : undefined
+              return {
+                eventId: skill.eventId ?? '',
+                studentId: skill.studentId,
+                action: skill.type.toUpperCase() as SkillActionKind,
+                interaction: skill.targetInteraction ?? 'attack',
+                ...(interactions && interactions.length > 1 ? { interactions } : {}),
+                startFrame: skill.startFrame,
+                ...(skill.targetGroups ? { groups: skill.targetGroups } : {}),
+                ...(skill.targetSelectionStatus ? { selectionStatus: skill.targetSelectionStatus } : {}),
+                ...(skill.targetSelectionReason ? { selectionReason: skill.targetSelectionReason } : {}),
+              }
+            }),
           ),
         }
         const check = validateSnapshotV8(snapshotToValidate)
@@ -223,6 +230,9 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
               multiTarget.phaseTransitions,
               skill.startFrame,
             )
+            const effRef = skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' as const : skill.type === 'ns' ? 'public' as const : 'extra_passive' as const }
+            const resolvedEff = lane.student ? resolveSkill(lane.student, effRef)?.effects : undefined
+            const derivedInteractions = resolvedEff ? inferSkillInteractions(resolvedEff) : undefined
             const skillCheck = validateTargetGroups(
               parsed.env.bossId,
               parsed.env.difficulty,
@@ -231,6 +241,7 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
               {
                 action: skill.type.toUpperCase() as SkillActionKind,
                 interaction: skill.targetInteraction ?? 'attack',
+                ...(derivedInteractions && derivedInteractions.length > 1 ? { interactions: derivedInteractions } : {}),
                 maxTotalHits,
               },
             )

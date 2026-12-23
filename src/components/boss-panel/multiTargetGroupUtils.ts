@@ -14,7 +14,14 @@ export function inferSkillInteraction(effects: readonly SkillEffect[] | undefine
   if (types.has('Heal') || types.has('Regen')) return 'heal'
   if (types.has('Shield')) return 'shield'
   if (types.has('CrowdControl') || types.has('Knockback')) return 'cc'
-  if (types.has('Buff')) return 'buff'
+  if (types.has('Buff')) {
+    const hasEnemyDebuff = effects.some((e) => {
+      if (e.Type !== 'Buff') return false
+      const t = e.Target
+      return typeof t === 'string' ? t === 'Enemy' : Array.isArray(t) && t.includes('Enemy')
+    })
+    return hasEnemyDebuff ? 'attack' : 'buff'
+  }
   return 'attack'
 }
 

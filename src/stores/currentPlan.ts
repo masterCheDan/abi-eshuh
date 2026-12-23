@@ -7,7 +7,8 @@ import { useDamageStore } from './useDamageStore'
 import { useMultiTargetStore } from './useMultiTargetStore'
 import { OIL_CRAB_BOSS_ID, isOilCrabConfigEmpty, useOilCrabStore } from './useOilCrabStore'
 import { defaultDamageConfig } from '../domain/damage'
-import { resolvePhaseAtFrame, resolveSkillMaxTotalHits, validateTargetGroups, type SkillActionKind } from '../domain/multiTarget'
+import { inferSkillInteractions, resolvePhaseAtFrame, resolveSkillMaxTotalHits, validateTargetGroups, type SkillActionKind } from '../domain/multiTarget'
+import { resolveSkill } from '../engine/system/SkillResolver'
 import type { SquadSlot } from '../types/squad'
 import type { NsSuggestion, StudentLane } from '../types/timeline'
 
@@ -45,13 +46,20 @@ export function currentPlanSnapshot() {
               skill.startFrame,
             )
             const action: SkillActionKind = skill.type === 'ex' ? 'EX' : skill.type === 'ns' ? 'NS' : 'SS'
-            const maxTotalHits = resolveSkillMaxTotalHits(lane.student, skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' : skill.type === 'ns' ? 'public' : 'extra_passive' })
+            const skillRef = skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' as const : skill.type === 'ns' ? 'public' as const : 'extra_passive' as const }
+            const maxTotalHits = resolveSkillMaxTotalHits(lane.student, skillRef)
+            const resolvedEffects = lane.student ? resolveSkill(lane.student, skillRef)?.effects : undefined
             const check = validateTargetGroups(
               boss.selectedBossId,
               boss.selectedDifficulty,
               phase,
               skill.targetGroups,
-              { action, interaction: skill.targetInteraction ?? 'attack', maxTotalHits },
+              {
+                action,
+                interaction: skill.targetInteraction ?? 'attack',
+                ...(resolvedEffects ? { interactions: inferSkillInteractions(resolvedEffects) } : {}),
+                maxTotalHits,
+              },
             )
             if (check.valid) return skill
             return {

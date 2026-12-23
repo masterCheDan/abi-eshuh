@@ -3,12 +3,14 @@ import type { Student } from '../types/student'
 import type { StudentLane, SkillBlock, NsSuggestion } from '../types/timeline'
 import type { CrabPart } from '../domain/oilCrab'
 import {
+  inferSkillInteractions,
   resolvePhaseAtFrame,
   resolveSkillMaxTotalHits,
   validateTargetGroups,
   type PhaseTransitionEvent,
   type SkillActionKind,
 } from '../domain/multiTarget'
+import { resolveSkill } from '../engine/system/SkillResolver'
 
 type SkillBlockInput = SkillBlock & { crabTarget?: CrabPart }
 import { normalizeTrigger } from '../domain/triggerEvidence'
@@ -250,10 +252,13 @@ export const useTimelineStore = create<TimelineStore>((set) => ({
             } else {
               const phase = resolvePhaseAtFrame(startingPhaseIndex, phaseTransitions, next.startFrame)
               const action: SkillActionKind = next.type === 'ex' ? 'EX' : next.type === 'ns' ? 'NS' : 'SS'
-              const maxTotalHits = resolveSkillMaxTotalHits(lane.student, next.skillRef ?? { kind: next.type === 'ex' ? 'ex' : next.type === 'ns' ? 'public' : 'extra_passive' })
+              const skillRef = next.skillRef ?? { kind: next.type === 'ex' ? 'ex' as const : next.type === 'ns' ? 'public' as const : 'extra_passive' as const }
+              const maxTotalHits = resolveSkillMaxTotalHits(lane.student, skillRef)
+              const resolvedEffects = lane.student ? resolveSkill(lane.student, skillRef)?.effects : undefined
               const check = validateTargetGroups(bossId, difficulty, phase, next.targetGroups, {
                 action,
                 interaction: next.targetInteraction ?? 'attack',
+                ...(resolvedEffects ? { interactions: inferSkillInteractions(resolvedEffects) } : {}),
                 maxTotalHits,
               })
               if (!check.valid) {

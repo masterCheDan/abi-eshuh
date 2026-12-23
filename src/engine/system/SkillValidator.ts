@@ -45,7 +45,8 @@ export class SkillValidator {
       targetSummonIds.push(instance.instanceId)
     }
     const selectedTargets: EffectTargetId[] = [...intent.targetIds, ...targetSummonIds]
-    if (!selectedTargets.length && this.requiresManualTarget(skill)) return 'target is required'
+    const hasCatalogTargets = Boolean(intent.targetGroups && intent.targetGroups.length > 0)
+    if (!selectedTargets.length && !hasCatalogTargets && this.requiresManualTarget(skill)) return 'target is required'
     if (new Set(selectedTargets).size !== selectedTargets.length) return 'duplicate targets are not allowed'
     const hasCostOverload = skill.effects.some(effect => effect.Type === 'Special' && effect.Key === 'CostOverload')
     if (hasCostOverload && selectedTargets.length !== 1) return 'CostOverload requires exactly one target'

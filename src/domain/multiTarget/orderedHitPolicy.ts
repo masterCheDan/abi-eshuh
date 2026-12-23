@@ -9,7 +9,7 @@
 
 import type { SkillEffect, Student } from '../../types/student'
 import type { SkillRef } from '../../engine/model/types'
-import type { LockedHitTarget } from './types'
+import type { LockedHitTarget, SkillInteractionKind } from './types'
 
 export type EffectHitFilter =
   | { readonly kind: 'all' }
@@ -109,6 +109,46 @@ function isSelfOnlyEffect(effect: SkillEffect): boolean {
   if (!t) return false
   if (typeof t === 'string') return t === 'Self'
   return t.length > 0 && t.every((item) => item === 'Self')
+}
+
+function isEnemyTargetEffect(effect: SkillEffect): boolean {
+  const t = effect.Target
+  if (!t) return false
+  if (typeof t === 'string') return t === 'Enemy'
+  return t.includes('Enemy')
+}
+
+/**
+ * Infers ALL distinct interaction kinds from a skill's non-Self effects.
+ *
+ * Preserves mixed attack+heal skills (e.g. Koharu 10020 EX: Damage + Heal -> ['attack', 'heal'])
+ * while ignoring Self-only buffs (e.g. Maki 10007 EX: Damage + Self ATK Buff -> ['attack'])
+ * and treating Enemy-targeting Buffs (DEF/ATK debuffs) as 'attack' rather than ally 'buff'.
+ */
+export function inferSkillInteractions(
+  effects: readonly SkillEffect[] | undefined,
+): SkillInteractionKind[] {
+  if (!effects || effects.length === 0) return ['attack']
+  const out: SkillInteractionKind[] = []
+  const add = (kind: SkillInteractionKind) => {
+    if (!out.includes(kind)) out.push(kind)
+  }
+  for (const eff of effects) {
+    if (isSelfOnlyEffect(eff)) continue
+    if (eff.Type === 'Damage' || eff.Type === 'DamageDebuff') add('attack')
+    else if (eff.Type === 'Heal' || eff.Type === 'Regen') add('heal')
+    else if (eff.Type === 'Shield') add('shield')
+    else if (eff.Type === 'CrowdControl' || eff.Type === 'Knockback') add('cc')
+    else if (eff.Type === 'Buff') add(isEnemyTargetEffect(eff) ? 'attack' : 'buff')
+  }
+  if (out.length === 0) {
+    for (const eff of effects) {
+      if (eff.Type === 'Heal' || eff.Type === 'Regen') add('heal')
+      else if (eff.Type === 'Shield') add('shield')
+      else if (eff.Type === 'Buff') add(isEnemyTargetEffect(eff) ? 'attack' : 'buff')
+    }
+  }
+  return out.length > 0 ? out : ['attack']
 }
 
 /**

@@ -6,6 +6,8 @@ import { useSimulationStore } from '../../stores/useSimulationStore'
 import { useBossStore } from '../../stores/useBossStore'
 import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
 import {
+  findTargetInPhase,
+  inferSkillInteractions,
   resolvePhaseAtFrame,
   validateTargetGroups,
   type TargetGroupEntry,
@@ -73,21 +75,17 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
   const targetPolicy = (skillView?.targeting.policy ?? 'self') as SkillTargetPolicy
   const isManualTarget = skillView?.isManualTarget ?? false
   const skillInteraction = useMemo(() => inferSkillInteraction(ex.Effects), [ex.Effects])
+  const skillInteractions = useMemo(() => inferSkillInteractions(ex.Effects), [ex.Effects])
+  const hasAllyInteraction = skillInteractions.some((i) => i === 'heal' || i === 'shield' || i === 'buff')
   const targetsEnemy = isManualTarget ? targetIds.includes(-1) : (targetPolicy === 'boss' || targetPolicy === 'mixed')
   const showOilCrabPicker = isOilCrab && targetsEnemy
   const groupCrabPart = isOilCrab && targetGroups.length > 0 ? oilCrabTargetIdToPart(targetGroups[0].targetId) : undefined
   const effectiveCrabTarget = showOilCrabPicker ? (crabTarget ?? groupCrabPart) : undefined
   const showMultiTargetPicker = selectedBossId > 0 && !isOilCrab && (
-    targetsEnemy || skillInteraction === 'heal' || skillInteraction === 'shield' || skillInteraction === 'buff'
+    targetsEnemy || hasAllyInteraction || skillInteractions.includes('cc')
   )
 
-  // targetId: null=未选择, -1=Boss, other=学生ID
-  const selected = !isManualTarget || (skillView?.targeting.min != null
-    ? targetIds.length >= skillView.targeting.min && targetIds.length <= (skillView.targeting.max ?? Number.POSITIVE_INFINITY)
-    : targetIds.length + targetSummonIds.length + targetGroups.length > 0)
-  const effectiveTargetIds = (): number[] => {
-    return isManualTarget ? targetIds : rules.targeting.fixedTargetIds(targetPolicy as Exclude<SkillTargetPolicy, 'select-ally' | 'select-any'>, student.Id)
-  }
+  // targetId: null=未选择, -1=Boss, other=学生ID；仅选友方装置时不强制要求同时勾选学生
   const targetOptions = useMemo<TargetOption<number>[]>(() => skillView?.availableTargets ?? [], [skillView])
 
   /* ── 工具：仅允许数字输入 ── */
@@ -152,25 +150,44 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
     return true
   }, [totalFrames, ex.Duration, slotIndex, allLanes, gearLevel])
 
+  const exPhaseAtFrame = resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, totalFrames)
+  const isDeviceOnlyAllyCast =
+    targetGroups.length > 0 &&
+    hasAllyInteraction &&
+    targetIds.length === 0 &&
+    targetGroups.every((g) => {
+      const entry = findTargetInPhase(selectedBossId, selectedDifficulty, exPhaseAtFrame, g.targetId)
+      return Boolean(entry && (entry.faction === 'ally' || (entry.faction === 'device' && entry.eligibility.interactions.attack === 'forbidden')))
+    })
+  const selected = !isManualTarget || isDeviceOnlyAllyCast || (skillView?.targeting.min != null
+    ? targetIds.length >= skillView.targeting.min && targetIds.length <= (skillView.targeting.max ?? Number.POSITIVE_INFINITY)
+    : targetIds.length + targetSummonIds.length + targetGroups.length > 0)
+  const effectiveTargetIds = (): number[] => {
+    if (isDeviceOnlyAllyCast) return []
+    return isManualTarget ? targetIds : rules.targeting.fixedTargetIds(targetPolicy as Exclude<SkillTargetPolicy, 'select-ally' | 'select-any'>, student.Id)
+  }
   const exMaxTotalHits = skillView?.maxTargetHits ?? skillView?.targeting.max
   const targetGroupsValid = useMemo(() => {
     if (!showMultiTargetPicker || targetGroups.length === 0) return true
-    const phase = resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, totalFrames)
-    return validateTargetGroups(selectedBossId, selectedDifficulty, phase, targetGroups, {
+    return validateTargetGroups(selectedBossId, selectedDifficulty, exPhaseAtFrame, targetGroups, {
       action: 'EX',
       interaction: skillInteraction,
+      interactions: skillInteractions,
       maxTotalHits: exMaxTotalHits,
     }).valid
-  }, [showMultiTargetPicker, targetGroups, mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, totalFrames, selectedBossId, selectedDifficulty, skillInteraction, exMaxTotalHits])
+  }, [showMultiTargetPicker, targetGroups, selectedBossId, selectedDifficulty, exPhaseAtFrame, skillInteraction, skillInteractions, exMaxTotalHits])
 
   const canAct = selected && isTimeValid && hasEnoughCost && targetGroupsValid
   const canDrag = selected && targetGroupsValid
 
   const handleAdd = () => {
     if (!canAct) return
+    const resolvedIds = effectiveTargetIds()
     addSkillBlock(slotIndex, {
       type: 'ex', name: ex.Name, startFrame: totalFrames,
-      studentId: student.Id, targetId: effectiveTargetIds()[0] ?? student.Id, targetIds: effectiveTargetIds(), targetSummonIds,
+      studentId: student.Id,
+      ...(isDeviceOnlyAllyCast ? {} : { targetId: resolvedIds[0] ?? student.Id }),
+      targetIds: resolvedIds, targetSummonIds,
       ...(targetGroups.length > 0 ? { targetGroups: structuredClone(targetGroups), targetInteraction: skillInteraction, targetSelectionStatus: 'resolved' as const } : {}),
       ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
       skillRef: { kind: 'ex' }, triggerSource: 'manual',
@@ -295,6 +312,7 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
             frame={totalFrames}
             action="EX"
             interaction={skillInteraction}
+            interactions={skillInteractions}
             value={targetGroups}
             onChange={setTargetGroups}
             maxTotalHits={exMaxTotalHits}
@@ -327,9 +345,12 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
         <button
           draggable={canDrag}
           onDragStart={canDrag ? (e) => {
+            const resolvedIds = effectiveTargetIds()
             e.dataTransfer.setData('application/x-skill-block', JSON.stringify({
               type: 'ex', name: ex.Name, startFrame: 0,
-              studentId: student.Id, targetId: effectiveTargetIds()[0] ?? student.Id, targetIds: effectiveTargetIds(), targetSummonIds,
+              studentId: student.Id,
+              ...(isDeviceOnlyAllyCast ? {} : { targetId: resolvedIds[0] ?? student.Id }),
+              targetIds: resolvedIds, targetSummonIds,
               ...(targetGroups.length > 0 ? { targetGroups: structuredClone(targetGroups), targetInteraction: skillInteraction, targetSelectionStatus: 'resolved' as const } : {}),
               ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
               skillRef: { kind: 'ex' }, triggerSource: 'manual', skillCost: baseSkillCost,

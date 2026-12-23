@@ -5,6 +5,7 @@ import { useSimulationStore } from '../../stores/useSimulationStore'
 import { useBossStore } from '../../stores/useBossStore'
 import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
 import {
+  inferSkillInteractions,
   resolvePhaseAtFrame,
   resolveSkillMaxTotalHits,
   validateTargetGroups,
@@ -32,7 +33,7 @@ const REASONS: { value: ManualTriggerReason; label: string }[] = [
 interface Props { lanes: StudentLane[]; skill: SkillBlock; onSave: (patch: Partial<SkillBlockWithCrabTarget>) => void; onClose: () => void }
 /** 统一编辑器：所有手动事件在此维护多目标与用户确认事实。 */
 export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
-  const initialTargets = skill.targetIds ?? [skill.targetId ?? skill.studentId]
+  const initialTargets = skill.targetIds ?? (skill.targetGroups && skill.targetGroups.length > 0 ? [] : [skill.targetId ?? skill.studentId])
   const [targets, setTargets] = useState<Set<number | string>>(new Set([...initialTargets, ...(skill.targetSummonIds ?? []), ...(skill.targetSummonRefs ?? []).map(ref => `summon-${ref.sourceEventId}-${ref.summonId}-${ref.spawnIndex}`)]))
   const [targetGroups, setTargetGroups] = useState<TargetGroupEntry[]>(() => structuredClone(skill.targetGroups ?? []))
   const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(() => getSkillCrabTarget(skill))
@@ -48,6 +49,7 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
   const resolvedForSkill = studentForSkill ? resolveSkill(studentForSkill, effectiveSkillRef) : null
   const skillMaxTotalHits = resolveSkillMaxTotalHits(studentForSkill, effectiveSkillRef)
   const interactionKind = skill.targetInteraction ?? inferSkillInteraction(resolvedForSkill?.effects)
+  const interactionKinds = useMemo(() => inferSkillInteractions(resolvedForSkill?.effects), [resolvedForSkill?.effects])
   const [reasons, setReasons] = useState<ManualTriggerReason[]>(skill.trigger?.reasons ?? [])
   const [endFrame, setEndFrame] = useState(skill.trigger?.conditionEndFrame?.toString() ?? '')
   const [frame, setFrame] = useState(skill.startFrame)
@@ -71,6 +73,7 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
       const groupCheck = validateTargetGroups(selectedBossId, selectedDifficulty, phaseAtFrame, targetGroups, {
         action: actionKind,
         interaction: interactionKind,
+        interactions: interactionKinds,
         maxTotalHits: skillMaxTotalHits,
       })
       if (!groupCheck.valid) {
@@ -87,7 +90,7 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
     onSave({
       startFrame: frame,
       targetIds,
-      targetId: targetIds[0] ?? skill.studentId,
+      targetId: targetIds[0] ?? (targetGroups.length > 0 ? undefined : skill.studentId),
       targetSummonIds,
       targetSummonRefs: undefined,
       crabTarget: nextCrabTarget,
@@ -116,6 +119,7 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
             frame={Number.isInteger(frame) && frame >= 0 ? frame : 0}
             action={actionKind}
             interaction={interactionKind}
+            interactions={interactionKinds}
             value={targetGroups}
             onChange={setTargetGroups}
             maxTotalHits={skillMaxTotalHits}

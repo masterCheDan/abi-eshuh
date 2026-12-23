@@ -223,6 +223,8 @@ export interface SkillEventTargetsV8 {
   readonly studentId: number
   readonly action: SkillActionKind
   readonly interaction: SkillInteractionKind
+  /** Optional multi-interaction list for mixed skills (e.g. Koharu EX: ['attack', 'heal']). */
+  readonly interactions?: readonly SkillInteractionKind[]
   readonly startFrame: number
   /** Ordered unmerged target groups; omitted or empty when pending manual selection. */
   readonly groups?: readonly TargetGroupEntry[]
