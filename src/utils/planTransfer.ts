@@ -1,7 +1,7 @@
 import type { Student } from '../types/student'
 import type { BossData } from '../types/boss'
 import type { StudentLane } from '../types/timeline'
-import type { SquadSlot } from '../types/squad'
+import type { SquadMode, SquadSlot } from '../types/squad'
 import type { BattleEnv, SkillRef } from '../engine/model/types'
 import { resolveSkill } from '../engine/system/SkillResolver'
 import { decode as decodeV4 } from './shareCode/v4'
@@ -10,7 +10,24 @@ import { rules } from '../domain/rules/GameRules'
 import type { NsSchedulingConfig } from '../engine/model/types'
 import { isDamageConfig, type DamageConfig } from '../domain/damage'
 
-export interface PreparedPlan { slots: SquadSlot[]; lanes: StudentLane[]; env: BattleEnv; deckOrder: number[]; nsScheduling: NsSchedulingConfig; warnings: string[] }
+const SUPPORTED_VERSIONS = new Set(['0.0.1', '1.0.0', '2.0.0', '3.0.0', '4.0.0', '5.0.0', '6.0.0'])
+
+function parseMajorVersion(version: unknown): number | null {
+  if (typeof version !== 'string' || !SUPPORTED_VERSIONS.has(version)) return null
+  return Number(version.split('.')[0])
+}
+
+export interface PreparedPlan {
+  slots: SquadSlot[]
+  lanes: StudentLane[]
+  env: BattleEnv
+  deckOrder: number[]
+  nsScheduling: NsSchedulingConfig
+  squadMode: SquadMode
+  raidId: number
+  warnings: string[]
+}
+
 export function durationFrames(bosses: Record<string, BossData> | null | undefined, bossId: number, difficulty: number): number {
   return (Object.values(bosses ?? {}).find(b => b.Id === bossId)?.BattleDuration[difficulty] ?? 180) * 30
 }
@@ -18,10 +35,16 @@ export function durationFrames(bosses: Record<string, BossData> | null | undefin
 /** Validate all structure before any store writes; battle legality is left to the engine. */
 export function preparePlanImport(decoded: { version: string; data: unknown }, students: ReadonlyMap<number, Student>, bosses?: Record<string, BossData> | null): { plan: PreparedPlan } | { error: string } {
   try {
+    const major = parseMajorVersion(decoded?.version)
+    if (major === null) throw new Error(`不支持的分享码版本：${String(decoded?.version)}`)
     if (!decoded.data || typeof decoded.data !== 'object') throw new Error('方案数据格式无效')
     const d = decoded.data as Record<string, unknown>
     if (d.damage !== undefined && !isDamageConfig(d.damage)) throw new Error('伤害计算配置参数无效')
-    if (decoded.version === '5.0.0' && d.nsScheduling == null) throw new Error('缺少自动 NS 调度配置')
+    if (major >= 5 && d.nsScheduling == null) throw new Error('缺少自动 NS 调度配置')
+    if (major >= 6) {
+      if (d.squadMode !== 'normal' && d.squadMode !== 'total_assault') throw new Error('缺少或无效的编队模式')
+      if (typeof d.raidId !== 'number' || !Number.isInteger(d.raidId) || d.raidId < 0) throw new Error('缺少或无效的 RaidId')
+    }
     if (!Array.isArray(d.studentIds) || !Array.isArray(d.skills)) throw new Error('缺少编队或技能事件列表')
     const env = (d.env ?? { bossId: 0, difficulty: 5, armorType: 'LightArmor', terrain: 0 }) as Record<string, unknown>
     const armors = ['LightArmor', 'HeavyArmor', 'Unarmed', 'ElasticArmor', 'CompositeArmor']
@@ -44,7 +67,14 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
     try { rules.nsScheduling.validateConfig(scheduling, parsed.studentIds.map(id => id === -1 ? null : id)) }
     catch { throw new Error('自动 NS 调度规则版本或槽位模式无效') }
     if (d.nsScheduling == null) warnings.push('旧版分享码未包含自动 NS 调度配置，已默认设为手动模式。')
-    const mainCount = parsed.studentIds.length > 6 ? 6 : 4
+    const squadMode: SquadMode = d.squadMode === 'normal' || d.squadMode === 'total_assault'
+      ? d.squadMode
+      : (parsed.studentIds.length > 6 ? 'total_assault' : 'normal')
+    if (squadMode === 'normal' && parsed.studentIds.length > 6) throw new Error('编队槽位数超出常规模式上限')
+    const raidId = typeof d.raidId === 'number' && Number.isInteger(d.raidId) && d.raidId >= 0
+      ? d.raidId
+      : parsed.env.bossId
+    const mainCount = squadMode === 'total_assault' ? 6 : 4
     const slots = parsed.studentIds.map((id, index): SquadSlot => {
       const student = id === -1 ? null : students.get(id)
       if (student === undefined) throw new Error(`未识别的角色 ID：${id}`)
@@ -70,11 +100,20 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
       })
       lanes[e.casterSlot].skills.push({ ...e, type: resolved.action.toLowerCase() as 'ex' | 'ns' | 'ss', name: resolved.name, startFrame: e.frame, studentId: lane.student.Id, targetIds: targets, targetId: targets[0] ?? lane.student.Id })
     }
-    return { plan: { slots, lanes, env: { ...parsed.env, ...(d.damage ? { damage: structuredClone(d.damage as DamageConfig) } : {}), maxFrame: parsed.maxFrame ?? durationFrames(bosses, parsed.env.bossId, parsed.env.difficulty) }, deckOrder: parsed.deckOrder, nsScheduling: scheduling, warnings } }
+    return { plan: { slots, lanes, env: { ...parsed.env, ...(d.damage ? { damage: structuredClone(d.damage as DamageConfig) } : {}), maxFrame: parsed.maxFrame ?? durationFrames(bosses, parsed.env.bossId, parsed.env.difficulty) }, deckOrder: parsed.deckOrder, nsScheduling: scheduling, squadMode, raidId, warnings } }
   } catch (error) { return { error: error instanceof Error ? error.message : '方案结构校验未通过' } }
 }
 
-export function exportPlanSnapshot(input: { lanes: StudentLane[]; slots: SquadSlot[]; deckOrder: number[] | null; env: BattleEnv; nsScheduling?: NsSchedulingConfig; pendingSuggestions?: number }) {
+export function exportPlanSnapshot(input: {
+  lanes: StudentLane[]
+  slots: SquadSlot[]
+  deckOrder: number[] | null
+  env: BattleEnv
+  nsScheduling?: NsSchedulingConfig
+  pendingSuggestions?: number
+  squadMode?: SquadMode
+  raidId?: number
+}) {
   if (input.pendingSuggestions) throw new Error('存在未确认的 NS 参考节点，请先确认或清除后再导出分享码')
   const { lanes, slots, deckOrder, env } = input
   const sorted = [...lanes].sort((left, right) => left.slotIndex - right.slotIndex)
@@ -87,5 +126,8 @@ export function exportPlanSnapshot(input: { lanes: StudentLane[]; slots: SquadSl
     nsModes: sorted.map(lane => lane.student ? inputScheduling.nsModes[lane.slotIndex] ?? 'manual' : 'manual' as const),
     ...(nsTargets?.some(Boolean) ? { nsTargets } : { nsTargets: undefined }),
   }
-  return encodeShareCode(lanes, env.bossId, env.difficulty, env.armorType, env.terrain, deckOrder ?? undefined, slots, env.maxFrame, nsScheduling, env.damage)
+  const squadMode: SquadMode = input.squadMode
+    ?? ((slots.length > 6 || sorted.length > 6 || slots.filter(slot => slot.slotType === 'Main').length > 4) ? 'total_assault' : 'normal')
+  const raidId = input.raidId ?? env.bossId
+  return encodeShareCode(lanes, env.bossId, env.difficulty, env.armorType, env.terrain, deckOrder ?? undefined, slots, env.maxFrame, nsScheduling, env.damage, squadMode, raidId)
 }

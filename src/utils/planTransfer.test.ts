@@ -9,6 +9,7 @@ import * as v001 from './shareCode/v001'
 import * as v1 from './shareCode/v1'
 import * as v2 from './shareCode/v2'
 import * as v3 from './shareCode/v3'
+import * as v5 from './shareCode/v5'
 import bossData from '../data/bosses.min.json'
 import type { BossData } from '../types/boss'
 
@@ -19,11 +20,15 @@ describe('production plan transfer', () => {
     Object.assign(s.slots[0], { exLevel: 1, nsLevel: 2, ssLevel: 3 })
     s.slots[1].nsLevel = 1
     const original = structuredClone(s)
-    const decoded = decodeShareCode(exportPlanSnapshot({ ...s, nsScheduling }).code)!
+    const exported = exportPlanSnapshot({ ...s, nsScheduling })
+    expect(exported.version).toBe('6.0.0')
+    const decoded = decodeShareCode(exported.code)!
     const result = preparePlanImport(decoded, s.battle.students)
     if ('error' in result) throw new Error(result.error)
     expect(result.plan.env).toEqual(s.env)
     expect(result.plan.nsScheduling).toEqual(nsScheduling)
+    expect(result.plan.squadMode).toBe('normal')
+    expect(result.plan.raidId).toBe(s.env.bossId)
     expect(result.plan.slots.map(slot => [slot.exLevel, slot.nsLevel, slot.ssLevel])).toEqual(s.slots.map(slot => [slot.exLevel, slot.nsLevel, slot.ssLevel]))
     expect(buildFormation(result.plan.lanes, result.plan.deckOrder, result.plan.slots)).toEqual(buildFormation(s.lanes, s.deckOrder, s.slots))
     expect(result.plan.lanes[1].skills[0]).toMatchObject({ eventId: 'buff', targetIds: [900001], targetSummonRefs: [{ sourceEventId: 'spawn', summonId: 40015, spawnIndex: 0 }], trigger: { source: 'manual', reasons: ['external_state'], conditionEndFrame: 540 } })
@@ -35,6 +40,27 @@ describe('production plan transfer', () => {
     expect(before.effectAudit).toContainEqual(expect.objectContaining({ action: 'applied', targetIds: ['summon-spawn-40015-0'], value: 10 }))
     expect(after).toEqual(before)
     expect(s).toEqual(original)
+  })
+  it('preserves explicit squadMode and raidId through v6 export and import', () => {
+    const s = shareScenario()
+    const exported = exportPlanSnapshot({ ...s, squadMode: 'total_assault', raidId: 15 })
+    const decoded = decodeShareCode(exported.code)!
+    expect(decoded.version).toBe('6.0.0')
+    const result = preparePlanImport(decoded, s.battle.students)
+    if ('error' in result) throw new Error(result.error)
+    expect(result.plan.squadMode).toBe('total_assault')
+    expect(result.plan.raidId).toBe(15)
+    expect(result.plan.env.bossId).toBe(s.env.bossId)
+    expect(result.plan.slots.every(slot => slot.slotType === 'Main')).toBe(true)
+  })
+  it('still imports legacy v5 plans and infers squadMode and raidId', () => {
+    const s = shareScenario()
+    const data = v5.decode(v5.encode(s.lanes, s.env.bossId, s.env.difficulty, s.env.armorType, s.env.terrain, s.deckOrder, s.slots, s.env.maxFrame))
+    const result = preparePlanImport({ version: v5.VERSION, data }, s.battle.students)
+    if ('error' in result) throw new Error(result.error)
+    expect(result.plan.squadMode).toBe('normal')
+    expect(result.plan.raidId).toBe(s.env.bossId)
+    expect(result.plan.warnings).toEqual([])
   })
   it.each([v2, v3])('imports legacy $VERSION with explicit missing-field warnings', codec => {
     const s = shareScenario()
@@ -68,10 +94,17 @@ describe('production plan transfer', () => {
     for (const levels of [[], [[0, 10, 10]], null, [[6, 10, 10], [5, 10, 10], [5, 10, 10]]]) expect(decode(JSON.stringify({ ...raw, levels }))).toBeNull()
     for (const maxFrame of [-1, 0.5, null]) expect(decode(JSON.stringify({ ...raw, maxFrame }))).toBeNull()
   })
-  it('does not accept a v5 plan that omits or corrupts scheduling settings', () => {
+  it('does not accept v5/v6 plans missing required versioned fields or unknown versions', () => {
     const s = shareScenario()
-    const missing = preparePlanImport({ version: '5.0.0', data: decode(encode(s.lanes)) }, s.battle.students)
-    expect(missing).toHaveProperty('error')
+    const baseV4 = decode(encode(s.lanes))!
+    const baseV5 = v5.decode(v5.encode(s.lanes))!
+    expect(preparePlanImport({ version: '5.0.0', data: baseV4 }, s.battle.students)).toHaveProperty('error')
+    expect(preparePlanImport({ version: '6.0.0', data: baseV4 }, s.battle.students)).toHaveProperty('error')
+    expect(preparePlanImport({ version: '6.0.0', data: { ...baseV5, raidId: 0 } }, s.battle.students)).toHaveProperty('error')
+    expect(preparePlanImport({ version: '6.0.0', data: { ...baseV5, squadMode: 'normal' } }, s.battle.students)).toHaveProperty('error')
+    expect(preparePlanImport({ version: '6.0.0', data: { ...baseV5, squadMode: 'invalid', raidId: 0 } }, s.battle.students)).toHaveProperty('error')
+    expect(preparePlanImport({ version: '6.0.0', data: { ...baseV5, squadMode: 'normal', raidId: -1 } }, s.battle.students)).toHaveProperty('error')
+    expect(preparePlanImport({ version: '7.0.0', data: { ...baseV5, squadMode: 'normal', raidId: 0 } }, s.battle.students)).toHaveProperty('error')
   })
   it.each(['student', 'skill'])('rejects unresolved %s without skipping events', kind => {
     const s = shareScenario(), raw = JSON.parse(encode(s.lanes))
