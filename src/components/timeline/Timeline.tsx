@@ -1,4 +1,4 @@
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState, useEffect, useMemo } from 'react'
 import { useTimelineStore } from '../../stores/useTimelineStore'
 import { useSimulationStore, getSimulationSummary } from '../../stores/useSimulationStore'
 import { useBossStore } from '../../stores/useBossStore'
@@ -15,6 +15,21 @@ import { BuffTrack } from './BuffTrack'
 import { TriggerTrack } from './TriggerTrack'
 import { CostTrack } from './CostTrack'
 import { BossTrack } from './BossTrack'
+import { BossMechanicsOverlay } from './BossMechanicsOverlay'
+import { BossMechanicsPopover } from './BossMechanicsPopover'
+import { getBossMechanicsI18n } from './bossMechanicsI18n'
+import {
+  clearBossCalibration,
+  getBossCalibration,
+  loadBossMechanicsVisible,
+  removePhaseTransitionCalibration,
+  removeSpecialStateCalibration,
+  resolveBossMechanicsLayer,
+  saveBossMechanicsVisible,
+  upsertPhaseTransitionCalibration,
+  upsertSpecialStateCalibration,
+  type BossDifficultyCalibration,
+} from './bossMechanicsModel'
 import { SimulationErrorPanel } from './SimulationErrorPanel'
 import { TimelineRuler } from './TimelineRuler'
 import { useI18n, tpl } from '../../i18n'
@@ -27,7 +42,8 @@ const MIN_ZOOM = 0.5
 const MAX_ZOOM = 8
 
 export function Timeline() {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
+  const bossCopy = useMemo(() => getBossMechanicsI18n(locale), [locale])
   const lanes = useTimelineStore((s) => s.lanes)
   const frameLimit = useTimelineStore((s) => s.frameLimit)
   const simResult = useSimulationStore((s) => s.result)
@@ -46,6 +62,9 @@ export function Timeline() {
   const [zoom, setZoom] = useState(1)
   const [collapsedLanes, setCollapsedLanes] = useState<Set<number>>(new Set())
   const [highlightedFrame, setHighlightedFrame] = useState<number | null>(null)
+  const [showBossMechanics, setShowBossMechanics] = useState<boolean>(() => loadBossMechanicsVisible())
+  const [showBossCalibration, setShowBossCalibration] = useState(false)
+  const [calibrationRevision, setCalibrationRevision] = useState(0)
 
   const handleJumpToFrame = (frame: number) => {
     setHighlightedFrame(frame)
@@ -75,6 +94,32 @@ export function Timeline() {
   const damageSlice = damageConfig.enabled && damageConfig.timeWindow?.enabled
     ? resolveDamageFrameWindow(totalFrames, damageConfig.timeWindow)
     : null
+
+  const bossCalibration: BossDifficultyCalibration | null = useMemo(() => {
+    void calibrationRevision
+    if (!selectedBoss) return null
+    return getBossCalibration(selectedBoss.Id, selectedDifficulty)
+  }, [selectedBoss, selectedDifficulty, calibrationRevision])
+
+  const bossMechanicsModel = useMemo(
+    () =>
+      resolveBossMechanicsLayer({
+        boss: selectedBoss,
+        difficulty: selectedDifficulty,
+        totalFrames,
+        locale,
+        calibration: bossCalibration,
+      }),
+    [selectedBoss, selectedDifficulty, totalFrames, locale, bossCalibration],
+  )
+
+  const toggleBossMechanics = () => {
+    setShowBossMechanics((prev) => {
+      const next = !prev
+      saveBossMechanicsVisible(next)
+      return next
+    })
+  }
 
   /** Legacy prequeue never writes an automatic fact. Anything outside the reviewed engine scheduler stays a suggestion. */
   const refreshNsSuggestions = () => {
@@ -201,6 +246,36 @@ export function Timeline() {
             >
               {t.workspace.layer_trigger}
             </button>
+            {selectedBoss && (
+              <>
+                <button
+                  type="button"
+                  data-active={showBossMechanics}
+                  onClick={toggleBossMechanics}
+                  className="ba-layer-pill"
+                  title={bossCopy.layerToggleTitle}
+                >
+                  {bossCopy.layerToggle}
+                </button>
+                <button
+                  type="button"
+                  data-active={showBossCalibration}
+                  onClick={() => setShowBossCalibration(true)}
+                  className="ba-layer-pill"
+                  title={bossCopy.calibrateBtnTitle}
+                >
+                  {bossCopy.calibrateBtn}
+                  {bossMechanicsModel && bossMechanicsModel.uncalibratedPhaseCount > 0 && (
+                    <span
+                      className="text-[9px] px-1 rounded-full font-mono"
+                      style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+                    >
+                      {bossMechanicsModel.uncalibratedPhaseCount}
+                    </span>
+                  )}
+                </button>
+              </>
+            )}
             {activeLanes.length > 0 && (
               <button
                 type="button"
@@ -290,6 +365,13 @@ export function Timeline() {
 
       <div ref={scrollRef} className="timeline-viewport flex-1 overflow-x-auto overflow-y-auto min-h-0">
         <div style={{ width: `calc(${totalWidth}px + 5rem)`, minHeight: '100%', paddingBottom: 48 }} className="relative">
+          <BossMechanicsOverlay
+            model={bossMechanicsModel}
+            visible={showBossMechanics}
+            pxPerFrame={pxPerFrame}
+            totalWidth={totalWidth}
+            damageSlice={damageSlice}
+          />
           <TimelineRuler totalFrames={totalFrames} pxPerFrame={pxPerFrame} damageSlice={damageSlice} />
           <CostTrack pxPerFrame={pxPerFrame} totalWidth={totalWidth} />
           <BossTrack
@@ -297,6 +379,10 @@ export function Timeline() {
             totalFrames={totalFrames}
             bossName={selectedBoss?.Name}
             armorType={selectedBoss?.ArmorType}
+            pxPerFrame={pxPerFrame}
+            mechanicsModel={bossMechanicsModel}
+            showMechanics={showBossMechanics}
+            onOpenCalibration={() => setShowBossCalibration(true)}
           />
 
           {lanes.map((lane) => {
@@ -350,6 +436,38 @@ export function Timeline() {
         scrollRef={scrollRef}
         onJumpToFrame={handleJumpToFrame}
       />
+
+      {showBossCalibration && selectedBoss && bossMechanicsModel && (
+        <BossMechanicsPopover
+          key={`${selectedBoss.Id}:${selectedDifficulty}`}
+          boss={selectedBoss}
+          difficulty={selectedDifficulty}
+          totalFrames={totalFrames}
+          model={bossMechanicsModel}
+          calibration={bossCalibration}
+          onSaveTransition={(transition) => {
+            upsertPhaseTransitionCalibration(selectedBoss.Id, selectedDifficulty, transition)
+            setCalibrationRevision((r) => r + 1)
+          }}
+          onRemoveTransition={(phaseIndex) => {
+            removePhaseTransitionCalibration(selectedBoss.Id, selectedDifficulty, phaseIndex)
+            setCalibrationRevision((r) => r + 1)
+          }}
+          onSaveSpecialState={(state) => {
+            upsertSpecialStateCalibration(selectedBoss.Id, selectedDifficulty, state)
+            setCalibrationRevision((r) => r + 1)
+          }}
+          onRemoveSpecialState={(stateId) => {
+            removeSpecialStateCalibration(selectedBoss.Id, selectedDifficulty, stateId)
+            setCalibrationRevision((r) => r + 1)
+          }}
+          onResetAll={() => {
+            clearBossCalibration(selectedBoss.Id, selectedDifficulty)
+            setCalibrationRevision((r) => r + 1)
+          }}
+          onClose={() => setShowBossCalibration(false)}
+        />
+      )}
     </div>
   )
 }
