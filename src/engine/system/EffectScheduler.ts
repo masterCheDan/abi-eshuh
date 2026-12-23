@@ -2,7 +2,17 @@
  * EffectScheduler：负责“技能什么时候生效”——把技能效果转为 pending 队列 /
  * 召唤物分组，ApplyFrame=0 的立即交给 Executor 执行。
  */
+import bossesJson from '../../data/bosses.min.json'
+import type { BossData } from '../../types/boss'
 import type { Student, SkillEffect } from '../../types/student'
+import {
+  createCastTargetLock,
+  getBossDifficultyCatalog,
+  resolveAutoTarget,
+  type LockedHitTarget,
+  type SkillActionKind,
+  type TargetGroupEntry,
+} from '../../domain/multiTarget'
 import type { EffectAuditRecord, Formation, Intent, SchedulingDiagnostic, SkillRef, StudentRuntimeState } from '../model/types'
 import { rules } from '../../domain/rules/GameRules'
 import type { ValueRowRule } from '../../domain/rules/GameRules'
@@ -11,6 +21,8 @@ import type { EffectExecutor } from './EffectExecutor'
 import type { EffectRuntimeState, EffectTargetId, PendingEffect, PendingSummon } from './effectRuntime'
 import type { CrabAction } from './oilCrabRuntime'
 import type { ResolvedSkill } from './SkillResolver'
+
+const SCHEDULER_BOSS_DB = bossesJson as unknown as Record<string, BossData>
 
 export class EffectScheduler {
   static ruleBindings() { return { 'target.resolve': this.prototype.resolveTargets, 'action.pendingInterruption': this.prototype.interruptAction } }
@@ -82,6 +94,78 @@ export class EffectScheduler {
   }
 
   schedule(intent: Intent, skill: ResolvedSkill, frame: number, runtimes: Map<number, StudentRuntimeState>, actionId?: string, crabAction?: CrabAction): void {
+    // 释放帧锁定多目标：同帧转场先于新施放完成，跨阶段命中仍按锁定对象与序位结算。
+    // 自动 NS（及未显式指定 targetGroups 的敌方 NS）统一走 resolveAutoTarget 推断或标待指定。
+    const env = this.executor.getEnv()
+    let lockedTargets: readonly LockedHitTarget[] | undefined
+    let lockedPhaseIndex: number | undefined
+    let effectiveSelectionStatus = intent.targetSelectionStatus
+    const bossData =
+      env && env.bossId > 0
+        ? (SCHEDULER_BOSS_DB[String(env.bossId)] ??
+          Object.values(SCHEDULER_BOSS_DB).find((b) => b.Id === env.bossId) ??
+          null)
+        : null
+    const catalog = env && env.bossId > 0 ? getBossDifficultyCatalog(env.bossId, env.difficulty) : null
+    let resolvedGroups: readonly TargetGroupEntry[] | undefined = intent.targetGroups
+
+    if (
+      env &&
+      catalog &&
+      env.bossId !== 14 &&
+      env.multiTarget &&
+      (!resolvedGroups || resolvedGroups.length === 0) &&
+      skill.action === 'NS' &&
+      intent.targetIds.includes(-1)
+    ) {
+      const override = env.multiTarget.perCastOverrides?.find(
+        (o) =>
+          o.castId === intent.id ||
+          (o.studentId === intent.issuerId && o.action === 'NS' && o.frame === frame),
+      )
+      const autoNs = resolveAutoTarget({
+        bossId: env.bossId,
+        difficulty: catalog.difficulty,
+        startingPhaseIndex: env.multiTarget.startingPhaseIndex ?? env.damage?.bossPhaseIndex ?? 0,
+        phaseTransitions: env.multiTarget.phaseTransitions ?? [],
+        frame,
+        studentId: intent.issuerId,
+        action: 'NS',
+        interaction: intent.targetInteraction ?? 'attack',
+        condition: 'free',
+        phaseDefaultFocus: env.multiTarget.phaseDefaultFocus,
+        perCastOverride: override,
+        castId: intent.id,
+      })
+      if (autoNs.status === 'resolved') {
+        resolvedGroups = [{ targetId: autoNs.targetId }]
+      } else {
+        effectiveSelectionStatus = 'pending_selection'
+      }
+    }
+
+    if (env && catalog && resolvedGroups && resolvedGroups.length > 0) {
+      try {
+        const lock = createCastTargetLock({
+          eventId: intent.id,
+          bossId: env.bossId,
+          difficulty: env.difficulty,
+          bossData,
+          startingPhaseIndex: env.multiTarget?.startingPhaseIndex ?? env.damage?.bossPhaseIndex ?? 0,
+          phaseTransitions: env.multiTarget?.phaseTransitions ?? [],
+          studentId: intent.issuerId,
+          action: skill.action as SkillActionKind,
+          interaction: intent.targetInteraction ?? 'attack',
+          castFrame: frame,
+          groups: resolvedGroups,
+        })
+        lockedTargets = lock.targets
+        lockedPhaseIndex = lock.lockedPhaseIndex
+      } catch {
+        // 非法或跨阶段目标组不崩溃，交由执行/校验层处理
+      }
+    }
+
     // 按次数选行的规则：一次施放只递增一次计数，本施放内所有效果共用同一行。
     const castCountRow = this.nextCastCountRow(intent.issuerId, skill)
     const casterSlot = this.formation.slots.indexOf(intent.issuerId)
@@ -120,7 +204,23 @@ export class EffectScheduler {
       }
       const targetIds = this.resolveTargets(effect, intent, effectIndex)
       const valueRowByTarget = this.resolveValueRowByTarget(intent.issuerId, skill.ref, effect, targetIds)
-      const pendingEffect: PendingEffect = { actionId, frame: frame + (effect.ApplyFrame ?? 0), issuerId: intent.issuerId, skillRef: skill.ref, effectIndex, effect, targetIds, valueRowByTarget, conditionEndFrame: intent.trigger?.conditionEndFrame, skillLevel: skill.level, valueRow, ...(crabAction ? { crabAction } : {}), ...(intent.crabTarget ? { crabPart: intent.crabTarget } : {}) }
+      const pendingEffect: PendingEffect = {
+        actionId,
+        frame: frame + (effect.ApplyFrame ?? 0),
+        issuerId: intent.issuerId,
+        skillRef: skill.ref,
+        effectIndex,
+        effect,
+        targetIds,
+        valueRowByTarget,
+        conditionEndFrame: intent.trigger?.conditionEndFrame,
+        skillLevel: skill.level,
+        valueRow,
+        ...(crabAction ? { crabAction } : {}),
+        ...(intent.crabTarget ? { crabPart: intent.crabTarget } : {}),
+        ...(lockedTargets ? { lockedTargets, lockedPhaseIndex } : {}),
+        ...(effectiveSelectionStatus ? { targetSelectionStatus: effectiveSelectionStatus } : {}),
+      }
       this.diagnoseInterruption(pendingEffect)
       if (pendingEffect.frame <= frame) this.executor.apply(pendingEffect, frame, runtimes)
       else this.pending.push(pendingEffect)

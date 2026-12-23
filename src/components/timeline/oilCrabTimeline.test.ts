@@ -258,17 +258,17 @@ describe('oilCrabTimeline & boss 14 profile', () => {
   })
 
   it('re-evaluates blocked status using ledger.crabPart instead of global target rules (both valid override and invalid override)', () => {
-    // 正例：全局目标切到左螯（窗口未开会被判 window_closed），但单次事件显式指定船体（P1 可打）不应被拦截
-    const globalLeftClosedConfig: CrabConfig = {
+    // 正例：全局目标切到左螯（NS 触发 ex_only），但单次事件显式指定船体（P1 可打且非 EX 专属）不应被拦截
+    const globalLeftConfig: CrabConfig = {
       targets: [{ frame: 0, part: 'left', action: 'all' }],
       windows: [],
     }
-    const explicitShip = Object.assign(makeLedgerEntry({ frame: 300, skillRef: { kind: 'ex' } }), {
+    const explicitShip = Object.assign(makeLedgerEntry({ frame: 300, skillRef: { kind: 'public' } }), {
       crabPart: 'ship' as const,
     })
-    const autoLeft = makeLedgerEntry({ frame: 300, skillRef: { kind: 'ex' } })
+    const autoLeftNs = makeLedgerEntry({ frame: 300, skillRef: { kind: 'public' } })
 
-    const shipRes = summarizeOilCrabDamage([explicitShip, autoLeft], globalLeftClosedConfig, 5)
+    const shipRes = summarizeOilCrabDamage([explicitShip, autoLeftNs], globalLeftConfig, 5)
     expect(shipRes.byPart).toHaveLength(1)
     expect(shipRes.byPart[0]).toMatchObject({
       part: 'ship',
@@ -278,15 +278,15 @@ describe('oilCrabTimeline & boss 14 profile', () => {
     })
     expect(shipRes.blockedEntries).toHaveLength(1)
     expect(shipRes.blockedEntries[0]).toMatchObject({
-      entry: autoLeft,
+      entry: autoLeftNs,
       part: 'left',
       phase: 1,
-      reason: 'window_closed',
+      reason: 'ex_only',
     })
     expect(shipRes.entryStates.get(explicitShip)?.part).toBe('ship')
     expect(shipRes.entryStates.get(explicitShip)?.blocked).toBeUndefined()
 
-    // 反例：全局目标为合法的蟹腹，但单次事件显式指定 P1 不可打的钢铁蟹螯或无窗口的左螯，必须判 blocked 且不计入伤害
+    // 反例：全局目标为合法的蟹腹，但单次事件显式指定 P1 不可打的钢铁蟹螯或用 NS 指定 EX 专属左螯，必须判 blocked 且不计入伤害
     const globalBellyConfig: CrabConfig = {
       targets: [{ frame: 0, part: 'belly', action: 'all' }],
       windows: [],
@@ -294,11 +294,11 @@ describe('oilCrabTimeline & boss 14 profile', () => {
     const explicitSteelInP1 = Object.assign(makeLedgerEntry({ frame: 300, skillRef: { kind: 'ex' } }), {
       crabPart: 'steel' as const,
     })
-    const explicitLeftClosed = Object.assign(makeLedgerEntry({ frame: 360, skillRef: { kind: 'ex' } }), {
+    const explicitLeftNs = Object.assign(makeLedgerEntry({ frame: 360, skillRef: { kind: 'public' } }), {
       crabPart: 'left' as const,
     })
 
-    const blockedRes = summarizeOilCrabDamage([explicitSteelInP1, explicitLeftClosed], globalBellyConfig, 5)
+    const blockedRes = summarizeOilCrabDamage([explicitSteelInP1, explicitLeftNs], globalBellyConfig, 5)
     expect(blockedRes.byPart).toHaveLength(0)
     expect(blockedRes.totalExpected).toBe(0)
     expect(blockedRes.blockedEntries).toHaveLength(2)
@@ -309,10 +309,10 @@ describe('oilCrabTimeline & boss 14 profile', () => {
       reason: 'steel_unavailable_in_p1',
     })
     expect(blockedRes.blockedEntries[1]).toMatchObject({
-      entry: explicitLeftClosed,
+      entry: explicitLeftNs,
       part: 'left',
       phase: 1,
-      reason: 'window_closed',
+      reason: 'ex_only',
     })
   })
 })

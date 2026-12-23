@@ -4,6 +4,8 @@ import { useBossStore } from './useBossStore'
 import { durationFrames, exportPlanSnapshot } from '../utils/planTransfer'
 import { alignNsScheduling, defaultNsScheduling, useNsSchedulingStore } from './useNsSchedulingStore'
 import { useDamageStore } from './useDamageStore'
+import { useMultiTargetStore } from './useMultiTargetStore'
+import { OIL_CRAB_BOSS_ID, isOilCrabConfigEmpty, useOilCrabStore } from './useOilCrabStore'
 import { defaultDamageConfig } from '../domain/damage'
 import type { SquadSlot } from '../types/squad'
 import type { NsSuggestion, StudentLane } from '../types/timeline'
@@ -22,8 +24,16 @@ export type CapturePlanResult =
 
 export function currentPlanSnapshot() {
   const timeline = useTimelineStore.getState(), squad = useSquadStore.getState(), boss = useBossStore.getState()
+  const baseMt = useMultiTargetStore.getState().config
+  const crabCfg = boss.selectedBossId === OIL_CRAB_BOSS_ID
+    ? useOilCrabStore.getState().getConfig(boss.selectedDifficulty)
+    : undefined
+  const multiTarget = crabCfg && !isOilCrabConfigEmpty(crabCfg)
+    ? { ...baseMt, crabConfig: crabCfg }
+    : baseMt
   return { lanes: timeline.lanes, slots: squad.config.slots, deckOrder: squad.deckOrder, pendingSuggestions: timeline.suggestions.length,
     nsScheduling: alignNsScheduling(useNsSchedulingStore.getState().config, timeline.lanes.map(lane => lane.student?.Id ?? null)),
+    multiTarget,
     env: { damage: useDamageStore.getState().config, bossId: boss.selectedBossId, difficulty: boss.selectedDifficulty, armorType: boss.selectedArmorType, terrain: ['Street', 'Outdoor', 'Indoor'].indexOf(boss.selectedTerrain), maxFrame: timeline.frameLimit ?? durationFrames(boss.bosses, boss.selectedBossId, boss.selectedDifficulty) } }
 }
 

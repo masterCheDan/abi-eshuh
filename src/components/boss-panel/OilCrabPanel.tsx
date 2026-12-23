@@ -9,13 +9,12 @@
  */
 
 import { useMemo, useState } from 'react'
-import { OIL_CRAB_PART_ARMOR, type CrabPart } from '../../domain/oilCrab'
+import { OIL_CRAB_PART_ARMOR, oilCrabDrumMaxStacks, type CrabPart } from '../../domain/oilCrab'
 import { useI18n } from '../../i18n'
 import { useSquadStore } from '../../stores/useSquadStore'
 import {
   getOilCrabConsistencyWarnings,
   isOilCrabConfigEmpty,
-  OIL_CRAB_MAX_DRUM_STACKS,
   OIL_CRAB_MIN_DRUM_STACKS,
   useOilCrabStore,
   type OilCrabActionScope,
@@ -189,6 +188,8 @@ export function OilCrabPanel({ difficulty, totalFrames }: OilCrabPanelProps) {
     setEditingTargetIdx(null)
   }
 
+  const maxDrumStacks = oilCrabDrumMaxStacks(difficulty)
+
   const handleSubmitDrum = () => {
     const frame = parseTimeInputToFrames(drumFrameText)
     if (frame == null || frame > totalFrames) {
@@ -196,8 +197,8 @@ export function OilCrabPanel({ difficulty, totalFrames }: OilCrabPanelProps) {
       return
     }
     const stacks = Number(drumStacksText.trim())
-    if (!Number.isInteger(stacks) || stacks < OIL_CRAB_MIN_DRUM_STACKS || stacks > OIL_CRAB_MAX_DRUM_STACKS) {
-      setDrumError(copy.drumsSection.invalidStacks)
+    if (!Number.isInteger(stacks) || stacks < OIL_CRAB_MIN_DRUM_STACKS || stacks > maxDrumStacks) {
+      setDrumError(`${copy.drumsSection.invalidStacks} (1..${maxDrumStacks})`)
       return
     }
     const duplicateExists = (config.drums ?? []).some(
@@ -765,7 +766,7 @@ export function OilCrabPanel({ difficulty, totalFrames }: OilCrabPanelProps) {
                 <input
                   type="number"
                   min={OIL_CRAB_MIN_DRUM_STACKS}
-                  max={OIL_CRAB_MAX_DRUM_STACKS}
+                  max={maxDrumStacks}
                   step={1}
                   value={drumStacksText}
                   onChange={(e) => setDrumStacksText(e.target.value)}

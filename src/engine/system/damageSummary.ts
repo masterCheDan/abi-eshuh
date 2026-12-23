@@ -137,6 +137,18 @@ export interface DamageSummaryResult {
   critical: number
   skillExpected: number
   normalAttackExpected: number
+  /** 已确认传递至本体/接收方的期望伤害合计（与直伤分列，不重复计入）。 */
+  transferredExpected: number
+  /** 因目标待指定或面板缺失未能纳入确定总伤的条目数。 */
+  incompleteCount: number
+  /** 按目标目录 ID 汇总的直伤与传伤贡献。 */
+  byTarget: Array<{
+    targetCatalogId: string
+    directExpected: number
+    transferredExpected: number
+    transferredToTargetId?: string
+    count: number
+  }>
   estimated: number
   excluded: number
   dps: number
@@ -186,13 +198,23 @@ export function summarizeDamage(
   let critical = 0
   let skillExpected = 0
   let normalAttackExpected = 0
+  let transferredExpected = 0
+  let incompleteCount = 0
   let estimated = 0
   let excluded = 0
+  const byTargetMap = new Map<string, {
+    targetCatalogId: string
+    directExpected: number
+    transferredExpected: number
+    transferredToTargetId?: string
+    count: number
+  }>()
 
   for (const entry of entries) {
     if (!['Damage', 'DamageDebuff'].includes(entry.effectType) || entry.targetId !== -1) continue
     if (entry.damage?.status !== 'estimated') {
       excluded++
+      if (entry.damageIncompleteReason) incompleteCount++
       continue
     }
     const value = entry.damage
@@ -202,6 +224,24 @@ export function summarizeDamage(
     critical += value.critical
     if (isAa) normalAttackExpected += value.expected
     else skillExpected += value.expected
+    if (entry.transferredExpected !== undefined && entry.transferredExpected > 0) {
+      transferredExpected += entry.transferredExpected
+    }
+    if (entry.targetCatalogId) {
+      const bucket = byTargetMap.get(entry.targetCatalogId) ?? {
+        targetCatalogId: entry.targetCatalogId,
+        directExpected: 0,
+        transferredExpected: 0,
+        ...(entry.transferredToTargetId ? { transferredToTargetId: entry.transferredToTargetId } : {}),
+        count: 0,
+      }
+      bucket.directExpected += value.expected
+      if (entry.transferredExpected !== undefined) {
+        bucket.transferredExpected += entry.transferredExpected
+      }
+      bucket.count++
+      byTargetMap.set(entry.targetCatalogId, bucket)
+    }
     estimated++
 
     const student = students.get(entry.issuerId) ?? {
@@ -234,6 +274,9 @@ export function summarizeDamage(
     critical,
     skillExpected,
     normalAttackExpected,
+    transferredExpected,
+    incompleteCount,
+    byTarget: [...byTargetMap.values()].sort((a, b) => b.directExpected - a.directExpected),
     estimated,
     excluded,
     dps: durationFrames > 0 ? expected / (durationFrames / FPS) : 0,

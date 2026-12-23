@@ -7,6 +7,9 @@ import { useSimulationStore } from '../../stores/useSimulationStore'
 import { useThemeStore } from '../../stores/useThemeStore'
 import { useBossStore } from '../../stores/useBossStore'
 import { OIL_CRAB_BOSS_ID, useOilCrabStore } from '../../stores/useOilCrabStore'
+import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
+import { resolvePhaseAtFrame, validateTargetGroups, type SkillActionKind } from '../../domain/multiTarget'
+import { formatTargetGroupsSummary } from '../boss-panel/multiTargetGroupUtils'
 import { getOilCrabI18n } from '../boss-panel/oilCrabI18n'
 import {
   evaluateOilCrabTargetState,
@@ -233,6 +236,7 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
   const selectedBossId = useBossStore((s) => s.selectedBossId)
   const selectedDifficulty = useBossStore((s) => s.selectedDifficulty)
   const isOilCrab = selectedBossId === OIL_CRAB_BOSS_ID
+  const mtConfig = useMultiTargetStore((s) => s.config)
   const oilCrabRevision = useOilCrabStore((s) => s.revision)
   const oilCrabByDifficulty = useOilCrabStore((s) => s.byDifficulty)
   const getOilCrabConfig = useOilCrabStore((s) => s.getConfig)
@@ -267,6 +271,16 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
     })
   }, [student, slotIndex, gearLevel, skills, simulation, simComputing])
   const [dragOverFrame, setDragOverFrame] = useState<number | null>(null)
+  const [dropNotice, setDropNotice] = useState<string | null>(null)
+  const dropNoticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const showDropNotice = useCallback((msg: string) => {
+    setDropNotice(msg)
+    if (dropNoticeTimerRef.current) clearTimeout(dropNoticeTimerRef.current)
+    dropNoticeTimerRef.current = setTimeout(() => setDropNotice(null), 4500)
+  }, [])
+  useEffect(() => () => {
+    if (dropNoticeTimerRef.current) clearTimeout(dropNoticeTimerRef.current)
+  }, [])
   const [calibrationTarget, setCalibrationTarget] = useState<{ skillIndex: number; x: number; y: number } | null>(null)
   const [editingSkillIndex, setEditingSkillIndex] = useState<number | null>(null)
   const calibRef = useRef<{ skillIndex: number; startMouseX: number; startOffset: number } | null>(null)
@@ -361,6 +375,50 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
       frame = snapToCostNode(frame, costTimelineRef, maxCostRef)
 
       moveSkillBlock(fromSlotIndex, skillIndex, slotIndex, frame)
+      const destIndex = fromSlotIndex === slotIndex ? skillIndex : skills.length
+      if (selectedBossId > 0 && !isOilCrab && moved.targetGroups && moved.targetGroups.length > 0) {
+        const destPhase = resolvePhaseAtFrame(
+          mtConfig.startingPhaseIndex,
+          mtConfig.phaseTransitions,
+          frame,
+        )
+        const actionKind: SkillActionKind = moved.type === 'ex' ? 'EX' : moved.type === 'ns' ? 'NS' : 'SS'
+        const check = validateTargetGroups(
+          selectedBossId,
+          selectedDifficulty,
+          destPhase,
+          moved.targetGroups,
+          {
+            action: actionKind,
+            interaction: moved.targetInteraction ?? 'attack',
+          },
+        )
+        if (!check.valid) {
+          updateSkillBlock(slotIndex, destIndex, {
+            targetGroups: undefined,
+            targetSelectionStatus: 'pending_selection',
+            targetSelectionReason: '已跨转场，原目标在当前阶段失效，请点击重选目标',
+          })
+          showDropNotice(`已移动至第 ${frame} 帧（P${destPhase + 1}），原目标跨阶段失效，请点击技能块重选目标`)
+        }
+      } else if (isOilCrab && oilCrabConfig && moved.crabTarget) {
+        const crabCheck = evaluateOilCrabTargetState({
+          config: oilCrabConfig,
+          difficulty: selectedDifficulty,
+          frame,
+          action: skillTypeToCrabAction(moved.type, moved.skillRef?.kind),
+          studentId: moved.studentId,
+          crabTarget: moved.crabTarget,
+        })
+        if (crabCheck.blocked) {
+          updateSkillBlock(slotIndex, destIndex, {
+            crabTarget: undefined,
+            targetSelectionStatus: 'pending_selection',
+            targetSelectionReason: `原部位在目标帧不可用（${crabCheck.blocked}），请点击重选`,
+          })
+          showDropNotice(`已移动至第 ${frame} 帧，原部位不可用（${crabCheck.blocked}），请点击技能块重选部位`)
+        }
+      }
       return
     }
 
@@ -408,6 +466,42 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
       const maxCost = (simulation?.maxCost ?? (squadMode === 'normal' ? 10 : 20) * COST_SCALE) / COST_SCALE
       finalFrame = snapToCostNode(finalFrame, candidateCostTimeline, maxCost)
 
+      if (selectedBossId > 0 && !isOilCrab && dragged.targetGroups && dragged.targetGroups.length > 0) {
+        const dropPhase = resolvePhaseAtFrame(
+          mtConfig.startingPhaseIndex,
+          mtConfig.phaseTransitions,
+          finalFrame,
+        )
+        const check = validateTargetGroups(
+          selectedBossId,
+          selectedDifficulty,
+          dropPhase,
+          dragged.targetGroups,
+          {
+            action: 'EX',
+            interaction: dragged.targetInteraction ?? 'attack',
+          },
+        )
+        if (!check.valid) {
+          const firstErr = check.issues.find((i) => i.severity === 'error')?.message
+          showDropNotice(`无法放入第 ${finalFrame} 帧（P${dropPhase + 1}）：${firstErr ?? '目标不合法或跨阶段'}`)
+          return
+        }
+      } else if (isOilCrab && oilCrabConfig && dragged.crabTarget) {
+        const crabCheck = evaluateOilCrabTargetState({
+          config: oilCrabConfig,
+          difficulty: selectedDifficulty,
+          frame: finalFrame,
+          action: skillTypeToCrabAction(dragged.type, dragged.skillRef?.kind),
+          studentId: dragged.studentId,
+          crabTarget: dragged.crabTarget,
+        })
+        if (crabCheck.blocked) {
+          showDropNotice(`无法放入第 ${finalFrame} 帧：所选部位在目标帧不可用（${crabCheck.blocked}）`)
+          return
+        }
+      }
+
       // 规则1b：NS/SS 被 EX 挤出 → 推到 EX 之后（同学生）
       const pushedNS = skills
         .map((s, i) => ({ skill: s, index: i }))
@@ -435,6 +529,43 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
         .filter((s) => s.type === 'ex')
         .map((s) => ({ start: s.startFrame, end: s.startFrame + getFootprint(s) }))
       frame = snapToNonOverlap(exRangesAll, frame, footprint)
+
+      if (selectedBossId > 0 && !isOilCrab && dragged.targetGroups && dragged.targetGroups.length > 0) {
+        const dropPhase = resolvePhaseAtFrame(
+          mtConfig.startingPhaseIndex,
+          mtConfig.phaseTransitions,
+          frame,
+        )
+        const actionKind: SkillActionKind = dragged.type === 'ns' ? 'NS' : 'SS'
+        const check = validateTargetGroups(
+          selectedBossId,
+          selectedDifficulty,
+          dropPhase,
+          dragged.targetGroups,
+          {
+            action: actionKind,
+            interaction: dragged.targetInteraction ?? 'attack',
+          },
+        )
+        if (!check.valid) {
+          const firstErr = check.issues.find((i) => i.severity === 'error')?.message
+          showDropNotice(`无法放入第 ${frame} 帧（P${dropPhase + 1}）：${firstErr ?? '目标不合法或跨阶段'}`)
+          return
+        }
+      } else if (isOilCrab && oilCrabConfig && dragged.crabTarget) {
+        const crabCheck = evaluateOilCrabTargetState({
+          config: oilCrabConfig,
+          difficulty: selectedDifficulty,
+          frame,
+          action: skillTypeToCrabAction(dragged.type, dragged.skillRef?.kind),
+          studentId: dragged.studentId,
+          crabTarget: dragged.crabTarget,
+        })
+        if (crabCheck.blocked) {
+          showDropNotice(`无法放入第 ${frame} 帧：所选部位在目标帧不可用（${crabCheck.blocked}）`)
+          return
+        }
+      }
 
       addSkillBlock(lane.slotIndex, { ...dragged, startFrame: frame })
     }
@@ -601,6 +732,12 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
           const crabFullLabel = crabEval
             ? formatOilCrabTargetLabel({ crabTarget: skillCrabTarget, state: crabEval, locale, compact: false })
             : null
+          const mtPhaseAtCast = resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, skill.startFrame)
+          const mtGroupSummary = selectedBossId > 0 && skill.targetGroups && skill.targetGroups.length > 0
+            ? formatTargetGroupsSummary(selectedBossId, selectedDifficulty, mtPhaseAtCast, skill.targetGroups)
+            : skill.targetSelectionStatus === 'pending_selection'
+              ? '待指定目标'
+              : ''
 
           const isHighlighted = highlightedFrame != null && skill.startFrame === highlightedFrame && isEx
 
@@ -636,7 +773,9 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
                 onClick={() => setEditingSkillIndex(i)}
                 title={crabFullLabel
                   ? `${skill.name} · ${crabFullLabel.text}${crabFullLabel.blockedText ? ` (${crabFullLabel.blockedText})` : ''} · ${oilCrabCopy.selector.clickToEdit}`
-                  : `${skill.name} · ${oilCrabCopy.selector.clickToEdit}`}
+                  : mtGroupSummary
+                    ? `${skill.name} · ${mtGroupSummary} · ${oilCrabCopy.selector.clickToEdit}`
+                    : `${skill.name} · ${oilCrabCopy.selector.clickToEdit}`}
                 className="absolute flex items-center cursor-grab active:cursor-grabbing z-20 group"
                 style={{
                   left: x,
@@ -890,6 +1029,19 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
           }}
           onClose={() => setCalibrationTarget(null)}
         />
+      )}
+      {dropNotice && (
+        <div
+          role="alert"
+          className="fixed bottom-4 right-4 z-50 max-w-md px-3 py-2 rounded border text-xs shadow-lg"
+          style={{
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--type-red)',
+            color: 'var(--type-red)',
+          }}
+        >
+          {dropNotice}
+        </div>
       )}
       {editingSkillIndex != null && skills[editingSkillIndex] && (
         <SkillEventEditor

@@ -123,8 +123,18 @@ describe('useOilCrabStore helpers', () => {
     expect(isOilCrabConfigEmpty(sanitized)).toBe(false)
   })
 
-  it('restricts manual drum removal stacks to 1..3 and deduplicates same-frame entries', () => {
-    const sanitized = sanitizeCrabConfig({
+  it('restricts manual drum removal stacks by difficulty (N-EX=1, INS=3, T/L=5) and deduplicates same-frame entries', () => {
+    // Extreme (4): max 1
+    expect(sanitizeCrabConfig({
+      drums: [
+        { frame: 300, stacks: 0 },
+        { frame: 600, stacks: 2 },
+        { frame: 900, stacks: 1 },
+      ],
+    }, 4).drums).toEqual([{ frame: 900, stacks: 1 }])
+
+    // Insane (5): max 3
+    expect(sanitizeCrabConfig({
       drums: [
         { frame: 300, stacks: 0 },
         { frame: 600, stacks: 4 },
@@ -132,11 +142,18 @@ describe('useOilCrabStore helpers', () => {
         { frame: 900, stacks: 2 },
         { frame: 1200, stacks: 3 },
       ],
-    })
-    expect(sanitized.drums).toEqual([
+    }, 5).drums).toEqual([
       { frame: 900, stacks: 2 },
       { frame: 1200, stacks: 3 },
     ])
+
+    // Torment (6) & Lunatic (7): max 5
+    expect(sanitizeCrabConfig({
+      drums: [
+        { frame: 600, stacks: 5 },
+        { frame: 900, stacks: 6 },
+      ],
+    }, 6).drums).toEqual([{ frame: 600, stacks: 5 }])
   })
 
   it('reports consistency warnings when P1 breaks cross transition or P2 crane groggy mismatches P2', () => {

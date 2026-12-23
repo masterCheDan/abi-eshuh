@@ -9,6 +9,12 @@ import type { SkillRef, SummonKind, EffectAuditAction, TriggerSource, TriggerEvi
 import type { NsSchedulingConfig, NsSchedulingEligibility } from '../../domain/rules/nsSchedulingRules'
 import type { DamageConfig, DamageEstimate } from '../../domain/damage'
 import type { CrabConfig, CrabPart } from '../../domain/oilCrab'
+import type {
+  PerCastTargetOverride,
+  PhaseTransitionEvent,
+  SkillInteractionKind,
+  TargetGroupEntry,
+} from '../../domain/multiTarget'
 export type { NsSchedulingConfig } from '../../domain/rules/nsSchedulingRules'
 
 // 领域层下沉类型的 re-export，保持引擎侧既有 import 不破。
@@ -37,6 +43,12 @@ export interface Intent {
   targetIds: number[]
   /** 油桶蟹（bossId=14）单次技能显式指定的受击部位；省略时沿用自动切换规则。 */
   crabTarget?: CrabPart
+  /** 通用有序未合并目标分组（v8+）。 */
+  targetGroups?: TargetGroupEntry[]
+  /** 目标交互类别。 */
+  targetInteraction?: SkillInteractionKind
+  /** 未能唯一解析目标时的待指定状态。 */
+  targetSelectionStatus?: 'resolved' | 'pending_selection'
   /** 已在场召唤物的稳定实例 ID。 */
   targetSummonIds?: string[]
   /** 可跨分享码复现的召唤物逻辑引用。 */
@@ -58,6 +70,12 @@ export interface Intent {
 export interface BattleEnv {
   damage?: DamageConfig
   oilCrab?: CrabConfig
+  multiTarget?: {
+    startingPhaseIndex: number
+    phaseTransitions: readonly PhaseTransitionEvent[]
+    phaseDefaultFocus: Readonly<Record<number, string>>
+    perCastOverrides: readonly PerCastTargetOverride[]
+  }
   /** Boss ID (0=无Boss, 仅模拟我方) */
   bossId: number
   /** 难度等级 (1-5 对应 Normal→Torment) */
@@ -215,6 +233,18 @@ export interface EffectLedgerEntry {
   damage?: DamageEstimate
   /** 多部位 Boss（如油桶蟹）受击部位。 */
   crabPart?: CrabPart
+  /** 通用多目标目录对象 ID（释放时锁定）。 */
+  targetCatalogId?: string
+  /** 释放时锁定的阶段索引（0-based）。 */
+  lockedPhaseIndex?: number
+  /** 整次施放中的命中序号（0-based）。 */
+  hitOrder?: number
+  /** 已确认伤害传递的接收目标 ID（如引导装置 → 气垫船）。 */
+  transferredToTargetId?: string
+  /** 已确认传递至接收目标的期望伤害（与直伤分列）。 */
+  transferredExpected?: number
+  /** 面板缺失或待指定导致无法计入确定总伤的原因。 */
+  damageIncompleteReason?: string
   /** 区分技能账本项与前锋普攻账本项；未填默认 'skill'。 */
   sourceKind?: 'skill' | 'normal_attack'
   frame: number

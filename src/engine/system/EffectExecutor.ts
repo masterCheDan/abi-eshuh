@@ -98,6 +98,10 @@ export class EffectExecutor {
     return this.preBattleByStudent
   }
 
+  getEnv(): BattleEnv | undefined {
+    return this.env
+  }
+
   advance(frame: number, runtimes: Map<number, StudentRuntimeState>): void {
     if (isOilCrabEnv(this.env)) {
       const phase = resolveOilCrabState(this.env, frame, 'AA', 0).phase
@@ -685,6 +689,94 @@ export class EffectExecutor {
 
   private recordLedger(frame: number, pending: PendingEffect, targetId: EffectTargetId, effect: SkillEffect, value: number, detail?: string, crab?: CrabState): void {
     const type = effect.Type as EffectLedgerEntry['effectType']
+    const isDamageType = type === 'Damage' || type === 'DamageDebuff'
+
+    // 1. 待指定目标：保留记录但不计入确定总伤
+    if (this.env?.damage?.enabled && isDamageType && targetId === -1 && pending.targetSelectionStatus === 'pending_selection') {
+      this.ledger.push({
+        ...(pending.actionId != null ? { actionId: pending.actionId } : {}),
+        effectIndex: pending.effectIndex,
+        frame,
+        issuerId: pending.issuerId,
+        targetId,
+        skillRef: pending.skillRef,
+        effectType: type,
+        value,
+        hits: effect.Hits?.length ?? 1,
+        detail: detail ? `${detail}:pending_selection` : 'pending_selection',
+        damageIncompleteReason: 'pending_selection',
+        damage: { status: 'unsupported', reasons: ['目标待指定，暂不计入确定总伤'] },
+      })
+      return
+    }
+
+    // 2. 释放帧锁定的多目标有序命中：逐目标使用真实面板，分列直伤与传伤，缺失面板不补零
+    if (
+      this.env?.damage?.enabled &&
+      isDamageType &&
+      targetId === -1 &&
+      !crab &&
+      pending.lockedTargets &&
+      pending.lockedTargets.length > 0
+    ) {
+      const student = this.students.get(pending.issuerId)
+      const attackerBuffs = snapshotDamageStats(this.active, pending.issuerId)
+      const enemyBuffs = snapshotDamageStats(this.active, -1)
+      const preBattle = this.preBattleByStudent?.get(pending.issuerId)
+
+      for (const locked of pending.lockedTargets) {
+        const incompleteReason =
+          locked.statResolution.status !== 'complete'
+            ? `缺少目标面板字段：${locked.statResolution.missingFields.join('、')}`
+            : locked.eligibilityStatus !== 'allowed'
+              ? `目标 ${locked.targetId} 技能资格待核`
+              : undefined
+
+        const damage = !student
+          ? { status: 'unsupported' as const, reasons: ['仅统计出战角色对敌方目标的伤害'] }
+          : incompleteReason
+            ? { status: 'unsupported' as const, reasons: [incompleteReason] }
+            : estimateDamage({
+                student,
+                env: this.env,
+                config: this.env.damage,
+                pending,
+                scale: value,
+                attackerBuffs,
+                enemyBuffs,
+                preBattle,
+                targetStatsOverride: locked.statResolution.stats,
+              })
+
+        const primaryTransfer = locked.transfers[0]
+        const transferredExpected =
+          primaryTransfer && damage.status === 'estimated'
+            ? damage.expected * primaryTransfer.ratio
+            : undefined
+
+        this.ledger.push({
+          ...(pending.actionId != null ? { actionId: pending.actionId } : {}),
+          effectIndex: pending.effectIndex,
+          frame,
+          issuerId: pending.issuerId,
+          targetId,
+          targetCatalogId: locked.targetId,
+          lockedPhaseIndex: pending.lockedPhaseIndex,
+          hitOrder: locked.hitOrder,
+          ...(primaryTransfer ? { transferredToTargetId: primaryTransfer.receiverTargetId } : {}),
+          ...(transferredExpected !== undefined ? { transferredExpected } : {}),
+          ...(incompleteReason ? { damageIncompleteReason: incompleteReason } : {}),
+          skillRef: pending.skillRef,
+          effectType: type,
+          value,
+          hits: effect.Hits?.length ?? 1,
+          detail,
+          damage,
+        })
+      }
+      return
+    }
+
     const entry: EffectLedgerEntry = {
       ...(pending.actionId != null ? { actionId: pending.actionId } : {}),
       effectIndex: pending.effectIndex,
@@ -698,7 +790,7 @@ export class EffectExecutor {
       hits: effect.Hits?.length ?? 1,
       detail,
     }
-    if (this.env?.damage?.enabled && (type === 'Damage' || type === 'DamageDebuff')) {
+    if (this.env?.damage?.enabled && isDamageType) {
       const student = this.students.get(pending.issuerId)
       entry.damage = targetId !== -1 || !student ? { status: 'unsupported', reasons: ['仅统计出战角色对敌方目标的伤害'] }
         : estimateDamage({

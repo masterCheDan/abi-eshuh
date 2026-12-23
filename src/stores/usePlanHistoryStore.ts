@@ -6,6 +6,8 @@ import { useTimelineStore } from './useTimelineStore'
 import { useBossStore } from './useBossStore'
 import { useNsSchedulingStore } from './useNsSchedulingStore'
 import { useDamageStore } from './useDamageStore'
+import { useMultiTargetStore } from './useMultiTargetStore'
+import { OIL_CRAB_BOSS_ID, useOilCrabStore } from './useOilCrabStore'
 import {
   captureCurrentPlanRecord,
   isSamePlanRecord,
@@ -298,6 +300,12 @@ useTimelineStore.subscribe(handleStoreMutation)
 useBossStore.subscribe(handleStoreMutation)
 useNsSchedulingStore.subscribe(handleStoreMutation)
 useDamageStore.subscribe(handleStoreMutation)
+useMultiTargetStore.subscribe(handleStoreMutation)
+useOilCrabStore.subscribe(() => {
+  if (useBossStore.getState().selectedBossId === OIL_CRAB_BOSS_ID) {
+    handleStoreMutation()
+  }
+})
 
 onTransactionCommit(() => {
   if (suspendDepth > 0) {

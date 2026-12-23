@@ -30,7 +30,7 @@ describe('oilCrab domain rules (EN0022)', () => {
   })
 
   describe('P1 claws (left/right) and ship', () => {
-    it('requires EX and matching window for left/right claws without silently changing part', () => {
+    it('requires EX for left/right claws while stripping same-phase open-window blocking', () => {
       const config: CrabConfig = {
         windows: [{ kind: 'left', start: 600, end: 900 }],
         targets: [
@@ -39,21 +39,21 @@ describe('oilCrab domain rules (EN0022)', () => {
         ],
       }
 
-      // Outside window with EX -> blocked, part stays 'left'
-      const closed = crabState(config, 5, 500, 'EX', 10001)
-      expect(closed.part).toBe('left')
-      expect(closed.armor).toBe('Unarmed')
-      expect(closed.blocked).toBe('window_closed')
+      // Outside window with EX -> allowed (same-phase window_closed stripped in Step 2)
+      const outside = crabState(config, 5, 500, 'EX', 10001)
+      expect(outside.part).toBe('left')
+      expect(outside.armor).toBe('Unarmed')
+      expect(outside.blocked).toBeUndefined()
 
-      // Inside window with NS -> blocked (EX only)
+      // Inside window with NS -> blocked (EX only still enforced)
       const nonEx = crabState(config, 5, 700, 'NS', 10001)
       expect(nonEx.part).toBe('left')
       expect(nonEx.blocked).toBe('ex_only')
 
-      // Inside window [600, 900) with EX -> allowed, shell intact -30% at INS -> 0.5 * 0.7 = 0.35
+      // Inside and after window with EX -> allowed, shell intact -30% at INS -> 0.5 * 0.7 = 0.35
       expect(crabState(config, 5, 600, 'EX', 10001).blocked).toBeUndefined()
       expect(crabState(config, 5, 899, 'EX', 10001).blocked).toBeUndefined()
-      expect(crabState(config, 5, 900, 'EX', 10001).blocked).toBe('window_closed')
+      expect(crabState(config, 5, 900, 'EX', 10001).blocked).toBeUndefined()
 
       const ok = crabState(config, 5, 700, 'EX', 10001)
       expect(ok.blocked).toBeUndefined()
@@ -65,10 +65,10 @@ describe('oilCrab domain rules (EN0022)', () => {
       // Below INS (Extreme = 4): shell intact -10% -> 0.5 * 0.9 = 0.45
       expect(crabState(config, 4, 700, 'EX', 10001).damageTaken).toBe(0.45)
 
-      // Right claw has no window -> blocked
-      const rightClosed = crabState(config, 5, 1100, 'EX', 10001)
-      expect(rightClosed.part).toBe('right')
-      expect(rightClosed.blocked).toBe('window_closed')
+      // Right claw with EX -> allowed without window_closed
+      const rightEx = crabState(config, 5, 1100, 'EX', 10001)
+      expect(rightEx.part).toBe('right')
+      expect(rightEx.blocked).toBeUndefined()
     })
 
     it('applies LightArmor, shell penalty, EX reduction (INS -40%, T -80%), and weak x2 on ship', () => {
@@ -200,8 +200,8 @@ describe('oilCrab domain rules (EN0022)', () => {
         targets: [{ frame: 2000, part: 'steel', action: 'all' }],
       }
 
-      // Outside window and not groggy -> blocked
-      expect(crabState(config, 6, 2100, 'EX', 10001).blocked).toBe('window_closed')
+      // Outside window and not groggy -> EX allowed (same-phase window_closed stripped)
+      expect(crabState(config, 6, 2100, 'EX', 10001).blocked).toBeUndefined()
 
       // Inside steel window with AA -> blocked (EX only)
       expect(crabState(config, 6, 2300, 'AA', 10001).blocked).toBe('ex_only')
@@ -223,10 +223,10 @@ describe('oilCrab domain rules (EN0022)', () => {
       expect(torGroggy.weakMultiplier).toBe(4)
       expect(torGroggy.defenseMultiplier).toBe(5)
 
-      // Half-open [start, end): at end=3100 groggy is inactive
+      // Half-open [start, end): at end=3100 groggy is inactive, EX still allowed
       const afterGroggy = crabState(config, 6, 3100, 'EX', 10001)
       expect(afterGroggy.groggy).toBe(false)
-      expect(afterGroggy.blocked).toBe('window_closed')
+      expect(afterGroggy.blocked).toBeUndefined()
     })
 
     it('accumulates P2 drum vulnerability (+5%/stack) and tracks non-stacking 35s drum buff', () => {
@@ -314,22 +314,29 @@ describe('oilCrab domain rules (EN0022)', () => {
       expect(crabState(validBeforeTransition, 5, 2500, 'AA', 10001).damageTaken).toBe(2)
     })
 
-    it('clamps each drum removal to integer 1..3 and deduplicates same-frame drum entries', () => {
+    it('clamps drum removal by difficulty (N-EX=1, INS=3, T/L=5) and deduplicates same-frame drum entries', () => {
       const config: CrabConfig = {
         p2Frame: 2000,
         drums: [
           { frame: 2100, stacks: 0 },
           { frame: 2100, stacks: 2.8 },
-          { frame: 2100, stacks: 5 }, // same frame -> deduplicated & clamped to 3
+          { frame: 2100, stacks: 7 }, // same frame -> deduplicated & clamped to difficulty max (1 / 3 / 5)
           { frame: 2200, stacks: 1.9 }, // truncated to 1
           { frame: 2300, stacks: -2 }, // ignored
         ],
       }
 
-      // Total stacks = 3 (frame 2100) + 1 (frame 2200) = 4 (+20%) -> 0.5 * 1.2 = 0.6
+      // Extreme (4): max 1/event -> 1 + 1 = 2 (+10%) -> 0.5 * 1.1 = 0.55
+      expect(crabState(config, 4, 2400, 'AA', 10001).damageTaken).toBe(0.55)
+
+      // Insane (5): max 3/event -> 3 + 1 = 4 (+20%) -> 0.5 * 1.2 = 0.6
       const s = crabState(config, 5, 2400, 'AA', 10001)
       expect(s.damageTaken).toBe(0.6)
       expect(s.drumBuff).toBe(true)
+
+      // Torment (6) & Lunatic (7): max 5/event -> 5 + 1 = 6 (+30%) -> 0.5 * 1.3 = 0.65
+      expect(crabState(config, 6, 2400, 'AA', 10001).damageTaken).toBe(0.65)
+      expect(crabState(config, 7, 2400, 'AA', 10001).damageTaken).toBe(0.65)
 
       // Invalid-only drum entry does not trigger buff
       const invalidOnly: CrabConfig = {

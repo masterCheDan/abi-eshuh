@@ -37,6 +37,9 @@ export function lanesToIntents(lanes: StudentLane[], slotLevels: ReadonlyArray<S
         issuerId: skill.studentId,
         targetIds: skill.targetIds ?? [skill.targetId ?? skill.studentId],
         ...(skill.crabTarget !== undefined ? { crabTarget: skill.crabTarget } : {}),
+        ...(skill.targetGroups && skill.targetGroups.length > 0 ? { targetGroups: skill.targetGroups } : {}),
+        ...(skill.targetInteraction !== undefined ? { targetInteraction: skill.targetInteraction } : {}),
+        ...(skill.targetSelectionStatus !== undefined ? { targetSelectionStatus: skill.targetSelectionStatus } : {}),
         targetSummonIds: skill.targetSummonIds,
         targetSummonRefs: skill.targetSummonRefs,
         priority: skillRef.kind === 'ex' || skillRef.kind === 'extra_ex' ? PRIORITY.EX_CAST : skillRef.kind === 'public' || skillRef.kind === 'gear_public' ? PRIORITY.NS_TRIGGER : PRIORITY.SS_TRIGGER,
@@ -86,8 +89,17 @@ export function buildBattleEnv(
   terrain = 0,
   maxFrame = 5400,
   oilCrab?: BattleEnv['oilCrab'],
+  multiTarget?: BattleEnv['multiTarget'],
 ): BattleEnv {
-  return oilCrab ? { bossId, difficulty, armorType, terrain, maxFrame, oilCrab } : { bossId, difficulty, armorType, terrain, maxFrame }
+  return {
+    bossId,
+    difficulty,
+    armorType,
+    terrain,
+    maxFrame,
+    ...(oilCrab ? { oilCrab } : {}),
+    ...(multiTarget ? { multiTarget } : {}),
+  }
 }
 
 // ═══════════════════════════════════════════════════
@@ -98,6 +110,7 @@ export function buildBattleEnv(
 export interface RunSimulationInput {
   damage?: BattleEnv['damage']
   oilCrab?: BattleEnv['oilCrab']
+  multiTarget?: BattleEnv['multiTarget']
   nsScheduling?: import('./model/types').NsSchedulingConfig
   maxFrame?: number
   lanes: StudentLane[]
@@ -131,7 +144,7 @@ export function runSimulation(input: RunSimulationInput) {
   } = input
 
   const engine = new SimulationEngine()
-  const env = buildBattleEnv(bossId, difficulty, armorType, terrain, maxFrame, input.oilCrab)
+  const env = buildBattleEnv(bossId, difficulty, armorType, terrain, maxFrame, input.oilCrab, input.multiTarget)
   if (input.damage) env.damage = input.damage
   const formation = buildFormation(lanes, deckOrder, slotLevels)
 

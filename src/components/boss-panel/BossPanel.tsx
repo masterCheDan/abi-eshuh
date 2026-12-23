@@ -5,6 +5,7 @@ import type { BossTerrain, BossArmorType } from '../../types/boss'
 import { useI18n } from '../../i18n'
 import { IconChevron } from '../common/Icons'
 import { OilCrabPanel } from './OilCrabPanel'
+import { PhaseTargetPanel } from './PhaseTargetPanel'
 import { getOilCrabI18n } from './oilCrabI18n'
 
 const ALL_ARMOR_TYPES: BossArmorType[] = [
@@ -172,6 +173,13 @@ export function BossPanel() {
                   </div>
                 </div>
               )}
+
+              {/* 通用多阶段转场与普攻默认焦点 */}
+              <PhaseTargetPanel
+                bossId={selectedBoss.Id}
+                difficulty={selectedDifficulty}
+                totalFrames={durationSec * 30}
+              />
 
               {/* Boss 14 专属机制面板 */}
               {isOilCrab && (

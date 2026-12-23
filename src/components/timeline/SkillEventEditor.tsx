@@ -4,10 +4,19 @@ import type { ManualTriggerReason } from '../../engine'
 import { useSimulationStore } from '../../stores/useSimulationStore'
 import { useBossStore } from '../../stores/useBossStore'
 import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
+import {
+  resolvePhaseAtFrame,
+  validateTargetGroups,
+  type SkillActionKind,
+  type TargetGroupEntry,
+} from '../../domain/multiTarget'
+import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
 import { activeSummonsAtFrame, summonTargetLabel } from '../../engine'
 import { resolveSkill } from '../../engine/system/SkillResolver'
 import { requiredTriggerReasons } from '../../domain/triggerEvidence'
 import { OilCrabPartPicker } from '../boss-panel/OilCrabPartPicker'
+import { MultiTargetGroupPicker } from '../boss-panel/MultiTargetGroupPicker'
+import { inferSkillInteraction } from '../boss-panel/multiTargetGroupUtils'
 import {
   getSkillCrabTarget,
   skillTypeToCrabAction,
@@ -24,10 +33,18 @@ interface Props { lanes: StudentLane[]; skill: SkillBlock; onSave: (patch: Parti
 export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
   const initialTargets = skill.targetIds ?? [skill.targetId ?? skill.studentId]
   const [targets, setTargets] = useState<Set<number | string>>(new Set([...initialTargets, ...(skill.targetSummonIds ?? []), ...(skill.targetSummonRefs ?? []).map(ref => `summon-${ref.sourceEventId}-${ref.summonId}-${ref.spawnIndex}`)]))
+  const [targetGroups, setTargetGroups] = useState<TargetGroupEntry[]>(() => structuredClone(skill.targetGroups ?? []))
   const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(() => getSkillCrabTarget(skill))
   const simulation = useSimulationStore((state) => state.result)
-  const isOilCrab = useBossStore((state) => state.selectedBossId === OIL_CRAB_BOSS_ID)
+  const selectedBossId = useBossStore((state) => state.selectedBossId)
+  const selectedDifficulty = useBossStore((state) => state.selectedDifficulty)
+  const mtConfig = useMultiTargetStore((state) => state.config)
+  const isOilCrab = selectedBossId === OIL_CRAB_BOSS_ID
   const crabAction = skillTypeToCrabAction(skill.type, skill.skillRef?.kind)
+  const actionKind: SkillActionKind = skill.type === 'ex' ? 'EX' : skill.type === 'ns' ? 'NS' : 'SS'
+  const studentForSkill = lanes.find(lane => lane.studentId === skill.studentId)?.student
+  const resolvedForSkill = studentForSkill ? resolveSkill(studentForSkill, skill.skillRef ?? { kind: skill.type === 'ex' ? 'ex' : skill.type === 'ns' ? 'public' : 'extra_passive' }) : null
+  const interactionKind = skill.targetInteraction ?? inferSkillInteraction(resolvedForSkill?.effects)
   const [reasons, setReasons] = useState<ManualTriggerReason[]>(skill.trigger?.reasons ?? [])
   const [endFrame, setEndFrame] = useState(skill.trigger?.conditionEndFrame?.toString() ?? '')
   const [frame, setFrame] = useState(skill.startFrame)
@@ -46,12 +63,37 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
     const required = requiredTriggerReasons(resolved?.effects ?? [], student?.Id, skill.skillRef ?? { kind: 'public' })
     if (required.some(reason => !reasons.includes(reason))) { setError(`需勾选触发前提：${required.filter(reason => !reasons.includes(reason)).map(reason => REASONS.find(item => item.value === reason)?.label ?? reason).join('、')}`); return }
     if (endFrame !== '' && (!Number.isInteger(Number(endFrame)) || Number(endFrame) < frame)) { setError('效果失效帧不得早于施放帧'); return }
+    if (selectedBossId > 0 && !isOilCrab && targetGroups.length > 0) {
+      const phaseAtFrame = resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, frame)
+      const groupCheck = validateTargetGroups(selectedBossId, selectedDifficulty, phaseAtFrame, targetGroups, {
+        action: actionKind,
+        interaction: interactionKind,
+      })
+      if (!groupCheck.valid) {
+        const firstErr = groupCheck.issues.find((i) => i.severity === 'error')
+        setError(firstErr?.message ?? '目标分组在当前阶段或技能限制下不合法')
+        return
+      }
+    }
     const targetIds = [...targets].filter((target): target is number => typeof target === 'number')
     const targetSummonIds = [...targets].filter((target): target is string => typeof target === 'string')
     const nextCrabTarget = targets.has(-1)
       ? (isOilCrab ? crabTarget : getSkillCrabTarget(skill))
       : undefined
-    onSave({ startFrame: frame, targetIds, targetId: targetIds[0] ?? skill.studentId, targetSummonIds, targetSummonRefs: undefined, crabTarget: nextCrabTarget, triggerSource: 'manual', trigger: { source: 'manual', reasons, conditionEndFrame: endFrame === '' ? undefined : Number(endFrame) } })
+    onSave({
+      startFrame: frame,
+      targetIds,
+      targetId: targetIds[0] ?? skill.studentId,
+      targetSummonIds,
+      targetSummonRefs: undefined,
+      crabTarget: nextCrabTarget,
+      targetGroups: targetGroups.length > 0 ? structuredClone(targetGroups) : undefined,
+      targetInteraction: targetGroups.length > 0 ? interactionKind : undefined,
+      targetSelectionStatus: targetGroups.length > 0 ? 'resolved' : skill.targetSelectionStatus,
+      targetSelectionReason: targetGroups.length > 0 ? undefined : skill.targetSelectionReason,
+      triggerSource: 'manual',
+      trigger: { source: 'manual', reasons, conditionEndFrame: endFrame === '' ? undefined : Number(endFrame) },
+    })
     onClose()
   }
   return <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onMouseDown={onClose}>
@@ -62,6 +104,19 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
       {error && <p role="alert" className="text-xs text-red-400 mb-2">{error}</p>}
       <div className="text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>作用目标</div>
       <div className="flex flex-wrap gap-1.5 mb-3">{options.map(option => <label key={option.id} className="text-[11px] px-2 py-1 rounded border cursor-pointer" style={{ borderColor: targets.has(option.id) ? 'var(--accent)' : 'var(--border)' }}><input className="mr-1" type="checkbox" checked={targets.has(option.id)} onChange={() => toggleTarget(option.id)} />{option.name}</label>)}</div>
+      {selectedBossId > 0 && !isOilCrab && (
+        <div className="mb-3">
+          <MultiTargetGroupPicker
+            bossId={selectedBossId}
+            difficulty={selectedDifficulty}
+            frame={Number.isInteger(frame) && frame >= 0 ? frame : 0}
+            action={actionKind}
+            interaction={interactionKind}
+            value={targetGroups}
+            onChange={setTargetGroups}
+          />
+        </div>
+      )}
       {isOilCrab && targets.has(-1) && (
         <div className="mb-3">
           <OilCrabPartPicker

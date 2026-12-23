@@ -110,6 +110,7 @@ describe('production plan transfer', () => {
     expect(preparePlanImport({ version: '6.0.0', data: { ...baseV5, squadMode: 'normal', raidId: -1 } }, s.battle.students)).toHaveProperty('error')
     expect(preparePlanImport({ version: '7.0.0', data: { ...baseV5, raidId: 0 } }, s.battle.students)).toHaveProperty('error')
     expect(preparePlanImport({ version: '8.0.0', data: { ...baseV5, squadMode: 'normal', raidId: 0 } }, s.battle.students)).toHaveProperty('error')
+    expect(preparePlanImport({ version: '9.0.0', data: { ...baseV5, squadMode: 'normal', raidId: 0 } }, s.battle.students)).toHaveProperty('error')
   })
   it.each(['student', 'skill'])('rejects unresolved %s without skipping events', kind => {
     const s = shareScenario(), raw = JSON.parse(encode(s.lanes))

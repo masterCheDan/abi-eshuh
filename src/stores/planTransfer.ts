@@ -8,6 +8,8 @@ import { decodeShareCode } from '../utils/shareCode'
 import type { Student } from '../types/student'
 import type { NsSuggestion } from '../types/timeline'
 import { useDamageStore } from './useDamageStore'
+import { useMultiTargetStore } from './useMultiTargetStore'
+import { OIL_CRAB_BOSS_ID, useOilCrabStore } from './useOilCrabStore'
 import { defaultDamageConfig } from '../domain/damage'
 
 export interface ApplyPlanOptions {
@@ -34,6 +36,11 @@ export function applyPreparedPlanToStores(
     useTimelineStore.getState().replaceSuggestions(options?.suggestions ? structuredClone(options.suggestions) : [])
     useNsSchedulingStore.getState().replaceConfig(plan.nsScheduling, plan.lanes.map(lane => lane.student?.Id ?? null))
     useDamageStore.getState().replace(plan.env.damage ?? defaultDamageConfig())
+    useMultiTargetStore.getState().replace(plan.multiTarget, plan.warnings)
+    if (plan.env.bossId === OIL_CRAB_BOSS_ID) {
+      // Cross-device import: replace/clear local Oil Crab calibration so stale local state never leaks in
+      useOilCrabStore.getState().replaceDifficultyConfig(plan.env.difficulty, plan.multiTarget.crabConfig)
+    }
   })
 }
 

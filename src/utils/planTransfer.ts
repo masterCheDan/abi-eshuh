@@ -9,8 +9,23 @@ import { encodeShareCode } from './shareCode'
 import { rules } from '../domain/rules/GameRules'
 import type { NsSchedulingConfig } from '../engine/model/types'
 import { isDamageConfig, type DamageConfig } from '../domain/damage'
+import {
+  getBossDifficultyCatalog,
+  migrateLegacySnapshotToV8,
+  validateSnapshotV8,
+  type MultiTargetTimelineSnapshotV8,
+  type RaidDifficulty,
+  type SkillActionKind,
+  type SkillInteractionKind,
+  type TargetGroupEntry,
+} from '../domain/multiTarget'
+import {
+  defaultMultiTargetPlanConfig,
+  type MultiTargetPlanConfig,
+} from '../stores/useMultiTargetStore'
+import type { CrabConfig } from '../domain/oilCrab'
 
-const SUPPORTED_VERSIONS = new Set(['0.0.1', '1.0.0', '2.0.0', '3.0.0', '4.0.0', '5.0.0', '6.0.0', '7.0.0'])
+const SUPPORTED_VERSIONS = new Set(['0.0.1', '1.0.0', '2.0.0', '3.0.0', '4.0.0', '5.0.0', '6.0.0', '7.0.0', '8.0.0'])
 
 function parseMajorVersion(version: unknown): number | null {
   if (typeof version !== 'string' || !SUPPORTED_VERSIONS.has(version)) return null
@@ -25,6 +40,7 @@ export interface PreparedPlan {
   nsScheduling: NsSchedulingConfig
   squadMode: SquadMode
   raidId: number
+  multiTarget: MultiTargetPlanConfig
   warnings: string[]
 }
 
@@ -45,9 +61,20 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
       if (d.squadMode !== 'normal' && d.squadMode !== 'total_assault') throw new Error('缺少或无效的编队模式')
       if (typeof d.raidId !== 'number' || !Number.isInteger(d.raidId) || d.raidId < 0) throw new Error('缺少或无效的 RaidId')
     }
+    if (major >= 8) {
+      if (!d.multiTarget || typeof d.multiTarget !== 'object' || Array.isArray(d.multiTarget)) {
+        throw new Error('缺少 v8 多目标配置')
+      }
+    }
     if (!Array.isArray(d.studentIds) || !Array.isArray(d.skills)) throw new Error('缺少编队或技能事件列表')
     const env = (d.env ?? { bossId: 0, difficulty: 5, armorType: 'LightArmor', terrain: 0 }) as Record<string, unknown>
     const armors = ['LightArmor', 'HeavyArmor', 'Unarmed', 'ElasticArmor', 'CompositeArmor']
+    const v8EventExtras = new Map<string, {
+      targetGroups?: TargetGroupEntry[]
+      targetInteraction?: SkillInteractionKind
+      targetSelectionStatus?: 'resolved' | 'pending_selection'
+      targetSelectionReason?: string
+    }>()
     const events = d.skills.map((value, index) => {
       if (!value || typeof value !== 'object') throw new Error('技能事件结构无效')
       const e = value as Record<string, unknown>
@@ -55,7 +82,18 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
         if (major < 7) throw new Error('当前分享码版本不支持事件目标部位')
         if (!isCrabPart(e.crabTarget)) throw new Error('技能事件的目标部位无效')
       }
-      return { ...e, eventId: e.eventId ?? `legacy-${e.casterSlot}-${index}`, skillRef: e.skillRef ?? { kind: 'ex' }, targetSlots: e.targetSlots ?? (e.targetSlot == null ? [] : [e.targetSlot]) }
+      const eventId = String(e.eventId ?? `legacy-${e.casterSlot}-${index}`)
+      if (major >= 8) {
+        v8EventExtras.set(eventId, {
+          ...(Array.isArray(e.targetGroups) ? { targetGroups: e.targetGroups as TargetGroupEntry[] } : {}),
+          ...(typeof e.targetInteraction === 'string' ? { targetInteraction: e.targetInteraction as SkillInteractionKind } : {}),
+          ...(e.targetSelectionStatus === 'resolved' || e.targetSelectionStatus === 'pending_selection'
+            ? { targetSelectionStatus: e.targetSelectionStatus }
+            : {}),
+          ...(typeof e.targetSelectionReason === 'string' ? { targetSelectionReason: e.targetSelectionReason } : {}),
+        })
+      }
+      return { ...e, eventId, skillRef: e.skillRef ?? { kind: 'ex' }, targetSlots: e.targetSlots ?? (e.targetSlot == null ? [] : [e.targetSlot]) }
     })
     const parsed = decodeV4(JSON.stringify({ ver: '4.0.0', form: d.studentIds.map(id => id === -1 ? null : id), events,
       env: [env.bossId, env.difficulty, armors.indexOf(String(env.armorType)), env.terrain],
@@ -102,9 +140,118 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
         if (!target) throw new Error('技能作用目标所在槽位为空')
         return target.Id
       })
-      lanes[e.casterSlot].skills.push({ ...e, type: resolved.action.toLowerCase() as 'ex' | 'ns' | 'ss', name: resolved.name, startFrame: e.frame, studentId: lane.student.Id, targetIds: targets, targetId: targets[0] ?? lane.student.Id })
+      const extras = v8EventExtras.get(e.eventId)
+      lanes[e.casterSlot].skills.push({
+        ...e,
+        type: resolved.action.toLowerCase() as 'ex' | 'ns' | 'ss',
+        name: resolved.name,
+        startFrame: e.frame,
+        studentId: lane.student.Id,
+        targetIds: targets,
+        targetId: targets[0] ?? lane.student.Id,
+        ...(extras?.targetGroups ? { targetGroups: structuredClone(extras.targetGroups) } : {}),
+        ...(extras?.targetInteraction ? { targetInteraction: extras.targetInteraction } : {}),
+        ...(extras?.targetSelectionStatus ? { targetSelectionStatus: extras.targetSelectionStatus } : {}),
+        ...(extras?.targetSelectionReason ? { targetSelectionReason: extras.targetSelectionReason } : {}),
+      })
     }
-    return { plan: { slots, lanes, env: { ...parsed.env, ...(d.damage ? { damage: structuredClone(d.damage as DamageConfig) } : {}), maxFrame: parsed.maxFrame ?? durationFrames(bosses, parsed.env.bossId, parsed.env.difficulty) }, deckOrder: parsed.deckOrder, nsScheduling: scheduling, squadMode, raidId, warnings } }
+
+    let multiTarget: MultiTargetPlanConfig = defaultMultiTargetPlanConfig()
+    if (major >= 8) {
+      const rawMt = d.multiTarget as Record<string, unknown>
+      if (
+        typeof rawMt.startingPhaseIndex !== 'number' ||
+        !Number.isInteger(rawMt.startingPhaseIndex) ||
+        rawMt.startingPhaseIndex < 0 ||
+        !Array.isArray(rawMt.phaseTransitions) ||
+        !rawMt.phaseDefaultFocus ||
+        typeof rawMt.phaseDefaultFocus !== 'object' ||
+        Array.isArray(rawMt.phaseDefaultFocus) ||
+        !Array.isArray(rawMt.perCastOverrides)
+      ) {
+        throw new Error('v8 多目标配置缺少必要字段或格式无效')
+      }
+      multiTarget = {
+        startingPhaseIndex: rawMt.startingPhaseIndex,
+        phaseTransitions: structuredClone(rawMt.phaseTransitions) as MultiTargetPlanConfig['phaseTransitions'],
+        phaseDefaultFocus: structuredClone(rawMt.phaseDefaultFocus) as MultiTargetPlanConfig['phaseDefaultFocus'],
+        perCastOverrides: structuredClone(rawMt.perCastOverrides) as MultiTargetPlanConfig['perCastOverrides'],
+        ...(rawMt.crabConfig !== undefined ? { crabConfig: structuredClone(rawMt.crabConfig as CrabConfig) } : {}),
+      }
+      if (getBossDifficultyCatalog(parsed.env.bossId, parsed.env.difficulty)) {
+        const snapshotToValidate: MultiTargetTimelineSnapshotV8 = {
+          version: 8,
+          bossId: parsed.env.bossId,
+          difficulty: parsed.env.difficulty as RaidDifficulty,
+          startingPhaseIndex: multiTarget.startingPhaseIndex,
+          phaseTransitions: multiTarget.phaseTransitions,
+          phaseDefaultFocus: multiTarget.phaseDefaultFocus,
+          perCastOverrides: multiTarget.perCastOverrides,
+          ...(multiTarget.crabConfig ? { crabConfig: multiTarget.crabConfig } : {}),
+          events: lanes.flatMap((lane) =>
+            lane.skills.map((skill) => ({
+              eventId: skill.eventId ?? '',
+              studentId: skill.studentId,
+              action: skill.type.toUpperCase() as SkillActionKind,
+              interaction: skill.targetInteraction ?? 'attack',
+              startFrame: skill.startFrame,
+              ...(skill.targetGroups ? { groups: skill.targetGroups } : {}),
+              ...(skill.targetSelectionStatus ? { selectionStatus: skill.targetSelectionStatus } : {}),
+              ...(skill.targetSelectionReason ? { selectionReason: skill.targetSelectionReason } : {}),
+            })),
+          ),
+        }
+        const check = validateSnapshotV8(snapshotToValidate)
+        if (!check.valid) {
+          const firstErr = check.issues.find((i) => i.severity === 'error')
+          throw new Error(firstErr?.message ?? 'v8 多目标配置校验未通过')
+        }
+      }
+    } else if (major < 8 && getBossDifficultyCatalog(parsed.env.bossId, parsed.env.difficulty)) {
+      // Legacy v1-v7 migration: never read local transitions from another plan
+      const legacyEvents = lanes.flatMap((lane) =>
+        lane.skills.map((skill) => ({
+          eventId: skill.eventId,
+          studentId: skill.studentId,
+          action: skill.type.toUpperCase() as SkillActionKind,
+          startFrame: skill.startFrame,
+          targetIds: skill.targetIds,
+          targetSummonIds: skill.targetSummonIds,
+          crabTarget: skill.crabTarget,
+        })),
+      )
+      const damageCfg = d.damage as DamageConfig | undefined
+      const migrated = migrateLegacySnapshotToV8({
+        sourceVersion: Math.max(1, Math.min(7, major)) as 1 | 2 | 3 | 4 | 5 | 6 | 7,
+        bossId: parsed.env.bossId,
+        difficulty: parsed.env.difficulty as RaidDifficulty,
+        bossPhaseIndex: damageCfg?.bossPhaseIndex,
+        events: legacyEvents,
+      })
+      multiTarget = {
+        startingPhaseIndex: migrated.snapshot.startingPhaseIndex,
+        phaseTransitions: [...migrated.snapshot.phaseTransitions],
+        phaseDefaultFocus: { ...migrated.snapshot.phaseDefaultFocus },
+        perCastOverrides: [...migrated.snapshot.perCastOverrides],
+      }
+      const migratedByEventId = new Map(migrated.snapshot.events.map((ev) => [ev.eventId, ev]))
+      for (const lane of lanes) {
+        for (const skill of lane.skills) {
+          if (!skill.eventId) continue
+          const m = migratedByEventId.get(skill.eventId)
+          if (!m) continue
+          if (m.groups && m.groups.length > 0) skill.targetGroups = structuredClone([...m.groups])
+          skill.targetInteraction = m.interaction
+          if (m.selectionStatus) skill.targetSelectionStatus = m.selectionStatus
+          if (m.selectionReason) skill.targetSelectionReason = m.selectionReason
+        }
+      }
+      for (const notice of migrated.notices) {
+        warnings.push(notice.message)
+      }
+    }
+
+    return { plan: { slots, lanes, env: { ...parsed.env, ...(d.damage ? { damage: structuredClone(d.damage as DamageConfig) } : {}), maxFrame: parsed.maxFrame ?? durationFrames(bosses, parsed.env.bossId, parsed.env.difficulty) }, deckOrder: parsed.deckOrder, nsScheduling: scheduling, squadMode, raidId, multiTarget, warnings } }
   } catch (error) { return { error: error instanceof Error ? error.message : '方案结构校验未通过' } }
 }
 
@@ -117,6 +264,7 @@ export function exportPlanSnapshot(input: {
   pendingSuggestions?: number
   squadMode?: SquadMode
   raidId?: number
+  multiTarget?: MultiTargetPlanConfig
 }) {
   if (input.pendingSuggestions) throw new Error('存在未确认的 NS 参考节点，请先确认或清除后再导出分享码')
   const { lanes, slots, deckOrder, env } = input
@@ -133,5 +281,5 @@ export function exportPlanSnapshot(input: {
   const squadMode: SquadMode = input.squadMode
     ?? ((slots.length > 6 || sorted.length > 6 || slots.filter(slot => slot.slotType === 'Main').length > 4) ? 'total_assault' : 'normal')
   const raidId = input.raidId ?? env.bossId
-  return encodeShareCode(lanes, env.bossId, env.difficulty, env.armorType, env.terrain, deckOrder ?? undefined, slots, env.maxFrame, nsScheduling, env.damage, squadMode, raidId)
+  return encodeShareCode(lanes, env.bossId, env.difficulty, env.armorType, env.terrain, deckOrder ?? undefined, slots, env.maxFrame, nsScheduling, env.damage, squadMode, raidId, input.multiTarget)
 }

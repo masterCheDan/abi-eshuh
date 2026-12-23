@@ -1,5 +1,6 @@
 import type { SkillEffect } from '../../types/student'
 import type { CrabPart } from '../../domain/oilCrab'
+import type { LockedHitTarget } from '../../domain/multiTarget'
 import type { EffectAuditRecord, EffectLedgerEntry, SchedulingDiagnostic, SkillRef, SummonInstance } from '../model/types'
 import { rules } from '../../domain/rules/GameRules'
 import type { CrabAction } from './oilCrabRuntime'
@@ -49,6 +50,10 @@ export interface PendingEffect {
   /** 油桶蟹动作类别（EX/NS/AA）及显式指定/DoT 跳数锁定的受击部位。 */
   crabAction?: CrabAction
   crabPart?: CrabPart
+  /** 释放帧锁定的多目标有序命中序列与阶段索引。 */
+  lockedTargets?: readonly LockedHitTarget[]
+  lockedPhaseIndex?: number
+  targetSelectionStatus?: 'resolved' | 'pending_selection'
 }
 
 export interface PendingSummon {

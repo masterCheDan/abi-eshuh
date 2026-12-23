@@ -17,6 +17,7 @@ import { scheduleSimulation } from './simulationTransaction'
 import { alignNsScheduling, useNsSchedulingStore } from './useNsSchedulingStore'
 import { useDamageStore } from './useDamageStore'
 import { OIL_CRAB_BOSS_ID, useOilCrabStore } from './useOilCrabStore'
+import { useMultiTargetStore } from './useMultiTargetStore'
 
 const TERRAIN_INDEX: Record<string, number> = { Street: 0, Outdoor: 1, Indoor: 2 }
 
@@ -55,6 +56,7 @@ export const useSimulationStore = create<SimulationStore>((set) => {
     const oilCrab = bossId === OIL_CRAB_BOSS_ID
       ? useOilCrabStore.getState().getConfig(bossState.selectedDifficulty)
       : undefined
+    const multiTarget = bossId ? useMultiTargetStore.getState().config : undefined
 
     const result = runSimulation({
       damage: useDamageStore.getState().config,
@@ -69,6 +71,7 @@ export const useSimulationStore = create<SimulationStore>((set) => {
       terrain: TERRAIN_INDEX[bossState.selectedTerrain] ?? 0,
       nsScheduling: alignNsScheduling(useNsSchedulingStore.getState().config, lanes.map(lane => lane.student?.Id ?? null)),
       ...(oilCrab ? { oilCrab } : {}),
+      ...(multiTarget ? { multiTarget } : {}),
     })
     set({ result, computing: false })
   }
@@ -96,6 +99,15 @@ export const useSimulationStore = create<SimulationStore>((set) => {
     })
   })
   useNsSchedulingStore.subscribe(() => {
+    scheduleSimulation(() => {
+      if (debounceTimer) clearTimeout(debounceTimer)
+      set({ computing: true })
+      debounceTimer = setTimeout(doSimulate, 200)
+    })
+  })
+
+  // 通用多目标阶段转场/默认焦点变更时立即重算
+  useMultiTargetStore.subscribe(() => {
     scheduleSimulation(() => {
       if (debounceTimer) clearTimeout(debounceTimer)
       set({ computing: true })

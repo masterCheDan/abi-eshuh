@@ -1,0 +1,256 @@
+/**
+ * Multi-Target Plan Store (v8+ local & share-code facts).
+ *
+ * Stores per-plan phase starting index, strictly monotonic one-way phase transitions,
+ * per-phase default focus (for AA / auto-NS), and per-cast overrides.
+ * Persisted to localStorage for refresh durability and synchronized with
+ * usePlanHistoryStore / usePlansStore / useSimulationStore.
+ */
+
+import { create } from 'zustand'
+import type { CrabConfig } from '../domain/oilCrab'
+import type {
+  PerCastTargetOverride,
+  PhaseTransitionEvent,
+} from '../domain/multiTarget'
+
+export const MULTI_TARGET_LS_KEY = 'abi-multi-target-v1'
+
+export interface MultiTargetPlanConfig {
+  startingPhaseIndex: number
+  phaseTransitions: PhaseTransitionEvent[]
+  phaseDefaultFocus: Record<number, string>
+  perCastOverrides: PerCastTargetOverride[]
+  crabConfig?: CrabConfig
+}
+
+export function defaultMultiTargetPlanConfig(): MultiTargetPlanConfig {
+  return {
+    startingPhaseIndex: 0,
+    phaseTransitions: [],
+    phaseDefaultFocus: {},
+    perCastOverrides: [],
+  }
+}
+
+export function isMultiTargetConfigDefault(config: MultiTargetPlanConfig | null | undefined): boolean {
+  if (!config) return true
+  return (
+    config.startingPhaseIndex === 0 &&
+    config.phaseTransitions.length === 0 &&
+    Object.keys(config.phaseDefaultFocus).length === 0 &&
+    config.perCastOverrides.length === 0
+  )
+}
+
+export function sanitizeMultiTargetPlanConfig(raw: unknown): MultiTargetPlanConfig {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return defaultMultiTargetPlanConfig()
+  }
+  const obj = raw as Record<string, unknown>
+  const startingPhaseIndex =
+    typeof obj.startingPhaseIndex === 'number' && Number.isInteger(obj.startingPhaseIndex) && obj.startingPhaseIndex >= 0
+      ? obj.startingPhaseIndex
+      : 0
+
+  const phaseTransitions: PhaseTransitionEvent[] = []
+  if (Array.isArray(obj.phaseTransitions)) {
+    for (const item of obj.phaseTransitions) {
+      if (!item || typeof item !== 'object') continue
+      const tr = item as Record<string, unknown>
+      if (
+        typeof tr.toPhaseIndex === 'number' &&
+        Number.isInteger(tr.toPhaseIndex) &&
+        tr.toPhaseIndex >= 0 &&
+        typeof tr.completeFrame === 'number' &&
+        Number.isInteger(tr.completeFrame) &&
+        tr.completeFrame >= 0
+      ) {
+        phaseTransitions.push({
+          toPhaseIndex: tr.toPhaseIndex,
+          completeFrame: tr.completeFrame,
+        })
+      }
+    }
+    phaseTransitions.sort((a, b) => a.completeFrame - b.completeFrame || a.toPhaseIndex - b.toPhaseIndex)
+  }
+
+  const phaseDefaultFocus: Record<number, string> = {}
+  if (obj.phaseDefaultFocus && typeof obj.phaseDefaultFocus === 'object' && !Array.isArray(obj.phaseDefaultFocus)) {
+    for (const [key, value] of Object.entries(obj.phaseDefaultFocus as Record<string, unknown>)) {
+      const idx = Number(key)
+      if (Number.isInteger(idx) && idx >= 0 && typeof value === 'string' && value.length > 0) {
+        phaseDefaultFocus[idx] = value
+      }
+    }
+  }
+
+  const perCastOverrides: PerCastTargetOverride[] = []
+  if (Array.isArray(obj.perCastOverrides)) {
+    for (const item of obj.perCastOverrides) {
+      if (!item || typeof item !== 'object') continue
+      const ov = item as Partial<PerCastTargetOverride>
+      if (
+        typeof ov.castId === 'string' &&
+        ov.castId.length > 0 &&
+        typeof ov.studentId === 'number' &&
+        Number.isInteger(ov.studentId) &&
+        ov.studentId > 0 &&
+        typeof ov.action === 'string' &&
+        typeof ov.interaction === 'string' &&
+        typeof ov.frame === 'number' &&
+        Number.isInteger(ov.frame) &&
+        ov.frame >= 0 &&
+        typeof ov.phaseIndex === 'number' &&
+        Number.isInteger(ov.phaseIndex) &&
+        ov.phaseIndex >= 0 &&
+        Array.isArray(ov.groups)
+      ) {
+        perCastOverrides.push(structuredClone(ov as PerCastTargetOverride))
+      }
+    }
+  }
+
+  return {
+    startingPhaseIndex,
+    phaseTransitions,
+    phaseDefaultFocus,
+    perCastOverrides,
+  }
+}
+
+function loadFromStorage(): MultiTargetPlanConfig {
+  try {
+    if (typeof localStorage === 'undefined') return defaultMultiTargetPlanConfig()
+    const raw = localStorage.getItem(MULTI_TARGET_LS_KEY)
+    if (!raw) return defaultMultiTargetPlanConfig()
+    return sanitizeMultiTargetPlanConfig(JSON.parse(raw))
+  } catch {
+    return defaultMultiTargetPlanConfig()
+  }
+}
+
+function saveToStorage(config: MultiTargetPlanConfig): void {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(MULTI_TARGET_LS_KEY, JSON.stringify(config))
+  } catch {
+    // storage may be unavailable
+  }
+}
+
+interface MultiTargetStoreState {
+  config: MultiTargetPlanConfig
+  importNotices: string[]
+  replace: (config: MultiTargetPlanConfig, notices?: string[]) => void
+  reset: () => void
+  setStartingPhaseIndex: (phaseIndex: number) => void
+  setPhaseTransitions: (transitions: PhaseTransitionEvent[]) => void
+  upsertPhaseTransition: (toPhaseIndex: number, completeFrame: number) => void
+  removePhaseTransition: (toPhaseIndex: number) => void
+  setPhaseDefaultFocus: (phaseIndex: number, targetId: string | undefined) => void
+  upsertPerCastOverride: (override: PerCastTargetOverride) => void
+  removePerCastOverride: (castId: string) => void
+  clearImportNotices: () => void
+}
+
+export const useMultiTargetStore = create<MultiTargetStoreState>((set) => ({
+  config: loadFromStorage(),
+  importNotices: [],
+
+  replace: (config, notices = []) =>
+    set({
+      config: sanitizeMultiTargetPlanConfig(config),
+      importNotices: [...notices],
+    }),
+
+  reset: () =>
+    set({
+      config: defaultMultiTargetPlanConfig(),
+      importNotices: [],
+    }),
+
+  setStartingPhaseIndex: (phaseIndex) =>
+    set((state) => {
+      const safe = Math.max(0, Math.trunc(phaseIndex))
+      const filtered = state.config.phaseTransitions.filter((tr) => tr.toPhaseIndex > safe)
+      return {
+        config: {
+          ...state.config,
+          startingPhaseIndex: safe,
+          phaseTransitions: filtered,
+        },
+      }
+    }),
+
+  setPhaseTransitions: (transitions) =>
+    set((state) => ({
+      config: {
+        ...state.config,
+        phaseTransitions: [...transitions].sort((a, b) => a.completeFrame - b.completeFrame || a.toPhaseIndex - b.toPhaseIndex),
+      },
+    })),
+
+  upsertPhaseTransition: (toPhaseIndex, completeFrame) =>
+    set((state) => {
+      const safePhase = Math.max(1, Math.trunc(toPhaseIndex))
+      const safeFrame = Math.max(0, Math.trunc(completeFrame))
+      const without = state.config.phaseTransitions.filter((tr) => tr.toPhaseIndex !== safePhase)
+      const next = [...without, { toPhaseIndex: safePhase, completeFrame: safeFrame }].sort(
+        (a, b) => a.completeFrame - b.completeFrame || a.toPhaseIndex - b.toPhaseIndex,
+      )
+      return {
+        config: {
+          ...state.config,
+          phaseTransitions: next,
+        },
+      }
+    }),
+
+  removePhaseTransition: (toPhaseIndex) =>
+    set((state) => ({
+      config: {
+        ...state.config,
+        phaseTransitions: state.config.phaseTransitions.filter((tr) => tr.toPhaseIndex !== toPhaseIndex),
+      },
+    })),
+
+  setPhaseDefaultFocus: (phaseIndex, targetId) =>
+    set((state) => {
+      const next = { ...state.config.phaseDefaultFocus }
+      if (!targetId) delete next[phaseIndex]
+      else next[phaseIndex] = targetId
+      return {
+        config: {
+          ...state.config,
+          phaseDefaultFocus: next,
+        },
+      }
+    }),
+
+  upsertPerCastOverride: (override) =>
+    set((state) => {
+      const next = state.config.perCastOverrides.filter((ov) => ov.castId !== override.castId)
+      next.push(structuredClone(override))
+      return {
+        config: {
+          ...state.config,
+          perCastOverrides: next,
+        },
+      }
+    }),
+
+  removePerCastOverride: (castId) =>
+    set((state) => ({
+      config: {
+        ...state.config,
+        perCastOverrides: state.config.perCastOverrides.filter((ov) => ov.castId !== castId),
+      },
+    })),
+
+  clearImportNotices: () => set({ importNotices: [] }),
+}))
+
+useMultiTargetStore.subscribe(({ config }) => {
+  saveToStorage(config)
+})

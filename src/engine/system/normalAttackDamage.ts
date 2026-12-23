@@ -7,13 +7,26 @@
  * - 实时读取引擎各帧的技能/受控忙碌态、AttackSpeed 攻速倍率、AmmoCount 弹匣上限、
  *   FormChange 形态切换普攻分支及 SkillLevel/Special 条件分支，在出伤帧快照当前存活 Buff 算伤。
  */
+import bossesJson from '../../data/bosses.min.json'
+import type { BossData } from '../../types/boss'
 import type { NormalAttack, NormalAttackEffect, Student } from '../../types/student'
 import type { PreBattleStudentStats } from '../../domain/characterStats'
+import { OIL_CRAB_DRUM_ASPD_BUFF_COEFF } from '../../domain/oilCrab'
+import {
+  findTargetInPhase,
+  getBossDifficultyCatalog,
+  getPropagationRules,
+  resolveAutoTarget,
+  resolveTargetStats,
+  type RaidDifficulty,
+} from '../../domain/multiTarget'
 import type { BattleEnv, EffectLedgerEntry, Formation, SchedulingDiagnostic, StudentRuntimeState } from '../model/types'
 import { StudentState } from '../model/types'
 import type { ActiveEffect, PendingEffect } from './effectRuntime'
 import { estimateDamage, resolveCombatStat, snapshotDamageStats } from './damageEstimation'
 import { isOilCrabEnv, resolveOilCrabState } from './oilCrabRuntime'
+
+const AA_BOSS_DB = bossesJson as unknown as Record<string, BossData>
 
 type AaPhase = 'enter' | 'attack_windup' | 'attack_follow' | 'delay' | 'reload'
 
@@ -253,7 +266,7 @@ export class NormalAttackDamageTracker {
       const branch = selectNormalBranch(student, buffs)
       if (!branch) break
       const frames = branch.Frames
-      const drumSpeedBonus = isOilCrabEnv(this.env) && resolveOilCrabState(this.env, frame, 'AA', student.Id).drumBuff ? 2500 : 0
+      const drumSpeedBonus = isOilCrabEnv(this.env) && resolveOilCrabState(this.env, frame, 'AA', student.Id).drumBuff ? OIL_CRAB_DRUM_ASPD_BUFF_COEFF : 0
       const speedBuffs = drumSpeedBonus
         ? { ...buffs, AttackSpeed_Coefficient: (buffs.AttackSpeed_Coefficient ?? 0) + drumSpeedBonus }
         : buffs
@@ -388,6 +401,61 @@ export class NormalAttackDamageTracker {
     }
     aa.lastBlockedKey = undefined
 
+    // 通用多目标普攻自动解析：待指定时仍推进普攻/弹药/换弹与次数型 NS，仅将伤害标为待核不入确定总伤
+    let resolvedAaTargetId: string | undefined
+    let resolvedAaPhaseIndex: number | undefined
+    let aaTargetStatsOverride: ReturnType<typeof resolveTargetStats>['stats'] | undefined
+    let aaTransferTargetId: string | undefined
+    let aaTransferRatio = 0
+    let aaPendingReason: string | undefined
+
+    if (
+      !crab &&
+      this.env.bossId > 0 &&
+      getBossDifficultyCatalog(this.env.bossId, this.env.difficulty)
+    ) {
+      const mt = this.env.multiTarget
+      const castId = `aa_${student.Id}_f${frame}`
+      const perCastOverride = mt?.perCastOverrides.find((ov) => ov.castId === castId)
+      const autoRes = resolveAutoTarget({
+        bossId: this.env.bossId,
+        difficulty: this.env.difficulty as RaidDifficulty,
+        frame,
+        startingPhaseIndex: mt?.startingPhaseIndex ?? this.env.damage?.bossPhaseIndex ?? 0,
+        phaseTransitions: mt?.phaseTransitions ?? [],
+        studentId: student.Id,
+        action: 'AA',
+        interaction: 'attack',
+        condition: 'free',
+        phaseDefaultFocus: mt?.phaseDefaultFocus,
+        perCastOverride,
+        castId,
+      })
+      resolvedAaPhaseIndex = autoRes.phaseIndex
+      if (autoRes.status === 'pending_selection') {
+        aaPendingReason = autoRes.reason
+      } else {
+        resolvedAaTargetId = autoRes.targetId
+        const entry = findTargetInPhase(this.env.bossId, this.env.difficulty, autoRes.phaseIndex, autoRes.targetId)
+        const bossData = AA_BOSS_DB[String(this.env.bossId)] ?? Object.values(AA_BOSS_DB).find((b) => b.Id === this.env.bossId) ?? null
+        if (entry) {
+          const statRes = resolveTargetStats(entry, bossData, this.env.difficulty)
+          if (statRes.status === 'complete') {
+            aaTargetStatsOverride = statRes.stats
+          } else {
+            aaPendingReason = `缺少目标面板字段：${statRes.missingFields.join('、')}`
+          }
+          const transfer = getPropagationRules(this.env.bossId, this.env.difficulty, autoRes.phaseIndex).find(
+            (r) => r.category === 'damage_transfer' && r.status === 'confirmed' && r.sourceTargetId === entry.id,
+          )
+          if (transfer) {
+            aaTransferTargetId = transfer.receiverTargetId
+            aaTransferRatio = transfer.ratio ?? 1
+          }
+        }
+      }
+    }
+
     const enemyBuffs = snapshotDamageStats(this.active, -1, crab?.part)
     const preBattle = this.preBattleByStudent?.get(student.Id)
     const level = enhanced ? this.formation.passiveSkillLevels?.[aa.slotIndex] ?? 10
@@ -413,23 +481,35 @@ export class NormalAttackDamageTracker {
         valueRow: 0,
         effect: { ...effect, ApplyFrame: 0, Condition: undefined },
       }
-      const damage = estimateDamage({
-        student,
-        env: this.env,
-        config,
-        pending,
-        scale,
-        attackerBuffs,
-        enemyBuffs,
-        preBattle,
-        isNormalAttack: true,
-        crab,
-      })
+      const damage = aaPendingReason
+        ? { status: 'unsupported' as const, reasons: [aaPendingReason] }
+        : estimateDamage({
+            student,
+            env: this.env,
+            config,
+            pending,
+            scale,
+            attackerBuffs,
+            enemyBuffs,
+            preBattle,
+            isNormalAttack: true,
+            crab,
+            ...(aaTargetStatsOverride ? { targetStatsOverride: aaTargetStatsOverride } : {}),
+          })
+      const transferredExpected =
+        aaTransferTargetId && damage.status === 'estimated'
+          ? damage.expected * aaTransferRatio
+          : undefined
       this.ledger.push({
         frame,
         issuerId: student.Id,
         targetId: -1,
         ...(crab ? { crabPart: crab.part } : {}),
+        ...(resolvedAaTargetId ? { targetCatalogId: resolvedAaTargetId } : {}),
+        ...(resolvedAaPhaseIndex !== undefined ? { lockedPhaseIndex: resolvedAaPhaseIndex } : {}),
+        ...(aaTransferTargetId ? { transferredToTargetId: aaTransferTargetId } : {}),
+        ...(transferredExpected !== undefined ? { transferredExpected } : {}),
+        ...(aaPendingReason ? { damageIncompleteReason: aaPendingReason } : {}),
         skillRef: pending.skillRef,
         sourceKind: 'normal_attack',
         effectType: 'Damage',

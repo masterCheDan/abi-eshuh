@@ -18,9 +18,11 @@ import * as v4 from './shareCode/v4'
 import * as v5 from './shareCode/v5'
 import * as v6 from './shareCode/v6'
 import * as v7 from './shareCode/v7'
+import * as v8 from './shareCode/v8'
 import { base64ToBytes } from './shareCode/binary'
 import type { NsSchedulingConfig } from '../domain/rules/nsSchedulingRules'
 import type { DamageConfig } from '../domain/damage'
+import type { MultiTargetSharePayload } from './shareCode/v8'
 
 /* ══════════════════════════════════════════════════════
    版本注册表与安全限制
@@ -41,6 +43,7 @@ export type { ImportDataV4, ImportEventV4 } from './shareCode/v4'
 export type { ImportDataV5 } from './shareCode/v5'
 export type { ImportDataV6 } from './shareCode/v6'
 export type { ImportDataV7, ImportEventV7 } from './shareCode/v7'
+export type { ImportDataV8, ImportEventV8, MultiTargetSharePayload } from './shareCode/v8'
 
 export const MAX_SHARE_CODE_LENGTH = 65_536
 const MAX_DECODED_BYTES = 49_152
@@ -62,6 +65,32 @@ const TEXT_CODECS: Record<string, TextCodecEntry> = {
 
 const CURRENT_VERSION = v6.VERSION
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
+
+function hasAnyMultiTargetData(lanes: StudentLane[], multiTarget?: MultiTargetSharePayload): boolean {
+  if (multiTarget) {
+    if (
+      multiTarget.startingPhaseIndex > 0 ||
+      multiTarget.phaseTransitions.length > 0 ||
+      Object.keys(multiTarget.phaseDefaultFocus).length > 0 ||
+      multiTarget.perCastOverrides.length > 0 ||
+      (multiTarget.crabConfig && Object.keys(multiTarget.crabConfig).length > 0)
+    ) {
+      return true
+    }
+  }
+  for (const lane of lanes) {
+    for (const skill of lane.skills) {
+      if (
+        (skill.targetGroups && skill.targetGroups.length > 0) ||
+        skill.targetInteraction !== undefined ||
+        skill.targetSelectionStatus !== undefined
+      ) {
+        return true
+      }
+    }
+  }
+  return false
+}
 
 function hasAnyCrabTarget(lanes: StudentLane[]): boolean {
   let found = false
@@ -111,7 +140,26 @@ export function encodeShareCode(
   damage?: DamageConfig,
   squadMode?: SquadMode,
   raidId?: number,
+  multiTarget?: MultiTargetSharePayload,
 ): ShareCodeResult {
+  if (hasAnyMultiTargetData(lanes, multiTarget)) {
+    const code = v8.encode(
+      lanes,
+      bossId,
+      difficulty,
+      armorType,
+      terrain,
+      deckOrder,
+      squadSlots,
+      maxFrame,
+      nsScheduling,
+      damage,
+      squadMode,
+      raidId,
+      multiTarget,
+    )
+    return { version: v8.VERSION, code }
+  }
   if (hasAnyCrabTarget(lanes)) {
     const code = v7.encode(
       lanes,
@@ -162,6 +210,10 @@ export function decodeShareCode(base64: string): { version: string; data: unknow
       if (bytes[1] === v7.FORMAT_VERSION) {
         const data = v7.decodeBytes(bytes)
         return data ? { version: v7.VERSION, data } : null
+      }
+      if (bytes[1] === v8.FORMAT_VERSION) {
+        const data = v8.decodeBytes(bytes)
+        return data ? { version: v8.VERSION, data } : null
       }
       return null
     }

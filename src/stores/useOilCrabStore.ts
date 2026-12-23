@@ -14,6 +14,7 @@ import {
   OIL_CRAB_P1_BASE_DEFENSE,
   OIL_CRAB_P2_BASE_DEFENSE,
   OIL_CRAB_PART_ARMOR,
+  oilCrabDrumMaxStacks,
   type CrabConfig,
   type CrabPart,
 } from '../domain/oilCrab'
@@ -76,10 +77,16 @@ function nonNegInt(value: unknown): number | undefined {
   return Math.round(value)
 }
 
-export function sanitizeCrabConfig(raw: unknown): CrabConfig {
+export function sanitizeCrabConfig(raw: unknown, difficulty?: number): CrabConfig {
   if (!raw || typeof raw !== 'object') return {}
   const obj = raw as Record<string, unknown>
   const out: CrabConfig = {}
+  const maxDrumStacks = difficulty !== undefined ? oilCrabDrumMaxStacks(difficulty) : OIL_CRAB_MAX_DRUM_STACKS
+
+  const p2Frame = nonNegInt(obj.p2Frame)
+  const transitionStart = nonNegInt(obj.transitionStart)
+  if (transitionStart !== undefined) out.transitionStart = transitionStart
+  if (p2Frame !== undefined) out.p2Frame = p2Frame
 
   if (obj.broken && typeof obj.broken === 'object') {
     const rawBroken = obj.broken as Record<string, unknown>
@@ -141,7 +148,7 @@ export function sanitizeCrabConfig(raw: unknown): CrabConfig {
         frame !== undefined
         && stacks !== undefined
         && stacks >= OIL_CRAB_MIN_DRUM_STACKS
-        && stacks <= OIL_CRAB_MAX_DRUM_STACKS
+        && stacks <= maxDrumStacks
       ) {
         // 同帧避免重复：保留最后一次录入
         byFrame.set(frame, stacks)
@@ -169,7 +176,7 @@ export function loadOilCrabStorage(storage: StorageLike | null = getDefaultStora
     for (const [k, v] of Object.entries(parsed.byDifficulty as Record<string, unknown>)) {
       const diff = Number(k)
       if (!Number.isInteger(diff) || diff < 0 || diff > 15) continue
-      const sanitized = sanitizeCrabConfig(v)
+      const sanitized = sanitizeCrabConfig(v, diff)
       if (Object.keys(sanitized).length > 0) {
         result[diff] = sanitized
       }
@@ -188,7 +195,7 @@ export function saveOilCrabStorage(
   try {
     const serialized: Record<string, CrabConfig> = {}
     for (const [k, v] of Object.entries(byDifficulty)) {
-      const sanitized = sanitizeCrabConfig(v)
+      const sanitized = sanitizeCrabConfig(v, Number(k))
       if (Object.keys(sanitized).length > 0) {
         serialized[k] = sanitized
       }
@@ -244,7 +251,7 @@ export function resolveOilCrabConfig(
   byDifficulty: Readonly<Record<number, CrabConfig>>,
   storage: StorageLike | null = getDefaultStorage(),
 ): CrabConfig {
-  const base = sanitizeCrabConfig(byDifficulty[difficulty] ?? {})
+  const base = sanitizeCrabConfig(byDifficulty[difficulty] ?? {}, difficulty)
   const bossCal = getBossCalibration(OIL_CRAB_BOSS_ID, difficulty, storage)
   const phase = extractPhaseFromBossCalibration(bossCal)
   return {
@@ -308,6 +315,7 @@ interface OilCrabStoreState {
   removeTarget: (difficulty: number, index: number) => void
   upsertDrum: (difficulty: number, entry: OilCrabDrumEntry, replaceIndex?: number) => void
   removeDrum: (difficulty: number, index: number) => void
+  replaceDifficultyConfig: (difficulty: number, config: CrabConfig | undefined) => void
   resetDifficulty: (difficulty: number) => void
 }
 
@@ -316,8 +324,10 @@ function updateDifficultyConfig(
   difficulty: number,
   updater: (current: CrabConfig) => CrabConfig,
 ): Record<number, CrabConfig> {
-  const current = sanitizeCrabConfig(prev[difficulty] ?? {})
-  const updated = sanitizeCrabConfig(updater(current))
+  const current = sanitizeCrabConfig(prev[difficulty] ?? {}, difficulty)
+  const updated = sanitizeCrabConfig(updater(current), difficulty)
+  delete updated.p2Frame
+  delete updated.transitionStart
   const next = { ...prev }
   if (Object.keys(updated).length === 0) {
     delete next[difficulty]
@@ -420,11 +430,12 @@ export const useOilCrabStore = create<OilCrabStoreState>((set, get) => ({
   upsertDrum: (difficulty, entry, replaceIndex) => {
     const frame = nonNegInt(entry.frame)
     const stacks = nonNegInt(entry.stacks)
+    const maxStacks = oilCrabDrumMaxStacks(difficulty)
     if (
       frame === undefined
       || stacks === undefined
       || stacks < OIL_CRAB_MIN_DRUM_STACKS
-      || stacks > OIL_CRAB_MAX_DRUM_STACKS
+      || stacks > maxStacks
     ) {
       return
     }
@@ -452,6 +463,26 @@ export const useOilCrabStore = create<OilCrabStoreState>((set, get) => ({
         drums: (cur.drums ?? []).filter((_, i) => i !== index),
       }))
       return { byDifficulty, revision: s.revision + 1 }
+    })
+  },
+
+  replaceDifficultyConfig: (difficulty, config) => {
+    const sanitized = config ? sanitizeCrabConfig(config, difficulty) : {}
+    const trans = phaseToBossTransition(sanitized.p2Frame, sanitized.transitionStart)
+    if (trans) {
+      upsertPhaseTransitionCalibration(OIL_CRAB_BOSS_ID, difficulty, trans)
+    } else {
+      removePhaseTransitionCalibration(OIL_CRAB_BOSS_ID, difficulty, 1)
+    }
+    const localOnly: CrabConfig = { ...sanitized }
+    delete localOnly.p2Frame
+    delete localOnly.transitionStart
+    set((s) => {
+      const next = { ...s.byDifficulty }
+      if (Object.keys(localOnly).length === 0) delete next[difficulty]
+      else next[difficulty] = localOnly
+      saveOilCrabStorage(next)
+      return { byDifficulty: next, revision: s.revision + 1 }
     })
   },
 

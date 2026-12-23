@@ -5,7 +5,15 @@ import { useSquadStore } from '../../stores/useSquadStore'
 import { useSimulationStore } from '../../stores/useSimulationStore'
 import { useBossStore } from '../../stores/useBossStore'
 import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
+import {
+  resolvePhaseAtFrame,
+  validateTargetGroups,
+  type TargetGroupEntry,
+} from '../../domain/multiTarget'
+import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
 import { OilCrabPartPicker } from '../boss-panel/OilCrabPartPicker'
+import { MultiTargetGroupPicker } from '../boss-panel/MultiTargetGroupPicker'
+import { inferSkillInteraction, oilCrabTargetIdToPart } from '../boss-panel/multiTargetGroupUtils'
 import { SkillIcon } from './SkillIcon'
 import { useI18n } from '../../i18n'
 import {
@@ -30,10 +38,14 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
   const [vMs, setMs] = useState('0')
   const [targetIds, setTargetIds] = useState<number[]>([])
   const [targetSummonIds, setTargetSummonIds] = useState<string[]>([])
+  const [targetGroups, setTargetGroups] = useState<TargetGroupEntry[]>([])
   const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(undefined)
   const addSkillBlock = useTimelineStore((s) => s.addSkillBlock)
   const slots = useSquadStore((s) => s.config.slots)
-  const isOilCrab = useBossStore((s) => s.selectedBossId === OIL_CRAB_BOSS_ID)
+  const selectedBossId = useBossStore((s) => s.selectedBossId)
+  const selectedDifficulty = useBossStore((s) => s.selectedDifficulty)
+  const mtConfig = useMultiTargetStore((s) => s.config)
+  const isOilCrab = selectedBossId === OIL_CRAB_BOSS_ID
 
   const slot = useMemo(() => slots.find((s) => s.student?.Id === student.Id), [slots, student.Id])
   const slotIndex = slot?.index ?? -1
@@ -52,14 +64,19 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
   )
   const targetPolicy = (skillView?.targeting.policy ?? 'self') as SkillTargetPolicy
   const isManualTarget = skillView?.isManualTarget ?? false
+  const skillInteraction = useMemo(() => inferSkillInteraction(ex.Effects), [ex.Effects])
   const targetsEnemy = isManualTarget ? targetIds.includes(-1) : (targetPolicy === 'boss' || targetPolicy === 'mixed')
   const showOilCrabPicker = isOilCrab && targetsEnemy
-  const effectiveCrabTarget = showOilCrabPicker ? crabTarget : undefined
+  const groupCrabPart = isOilCrab && targetGroups.length > 0 ? oilCrabTargetIdToPart(targetGroups[0].targetId) : undefined
+  const effectiveCrabTarget = showOilCrabPicker ? (crabTarget ?? groupCrabPart) : undefined
+  const showMultiTargetPicker = selectedBossId > 0 && !isOilCrab && (
+    targetsEnemy || skillInteraction === 'heal' || skillInteraction === 'shield' || skillInteraction === 'buff'
+  )
 
   // targetId: null=未选择, -1=Boss, other=学生ID
   const selected = !isManualTarget || (skillView?.targeting.min != null
     ? targetIds.length >= skillView.targeting.min && targetIds.length <= (skillView.targeting.max ?? Number.POSITIVE_INFINITY)
-    : targetIds.length + targetSummonIds.length > 0)
+    : targetIds.length + targetSummonIds.length + targetGroups.length > 0)
   const effectiveTargetIds = (): number[] => {
     return isManualTarget ? targetIds : rules.targeting.fixedTargetIds(targetPolicy as Exclude<SkillTargetPolicy, 'select-ally' | 'select-any'>, student.Id)
   }
@@ -127,13 +144,25 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
     return true
   }, [totalFrames, ex.Duration, slotIndex, allLanes, gearLevel])
 
-  const canAct = selected && isTimeValid && hasEnoughCost
+  const targetGroupsValid = useMemo(() => {
+    if (!showMultiTargetPicker || targetGroups.length === 0) return true
+    const phase = resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, totalFrames)
+    return validateTargetGroups(selectedBossId, selectedDifficulty, phase, targetGroups, {
+      action: 'EX',
+      interaction: skillInteraction,
+      maxTotalHits: skillView?.targeting.max,
+    }).valid
+  }, [showMultiTargetPicker, targetGroups, mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, totalFrames, selectedBossId, selectedDifficulty, skillInteraction, skillView?.targeting.max])
+
+  const canAct = selected && isTimeValid && hasEnoughCost && targetGroupsValid
+  const canDrag = selected && targetGroupsValid
 
   const handleAdd = () => {
     if (!canAct) return
     addSkillBlock(slotIndex, {
       type: 'ex', name: ex.Name, startFrame: totalFrames,
       studentId: student.Id, targetId: effectiveTargetIds()[0] ?? student.Id, targetIds: effectiveTargetIds(), targetSummonIds,
+      ...(targetGroups.length > 0 ? { targetGroups: structuredClone(targetGroups), targetInteraction: skillInteraction, targetSelectionStatus: 'resolved' as const } : {}),
       ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
       skillRef: { kind: 'ex' }, triggerSource: 'manual',
       skillCost: baseSkillCost, skillDuration: ex.Duration,
@@ -249,6 +278,20 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
           </span>
         </div>
       )}
+      {showMultiTargetPicker && (
+        <div className="mt-2">
+          <MultiTargetGroupPicker
+            bossId={selectedBossId}
+            difficulty={selectedDifficulty}
+            frame={totalFrames}
+            action="EX"
+            interaction={skillInteraction}
+            value={targetGroups}
+            onChange={setTargetGroups}
+            maxTotalHits={skillView?.targeting.max}
+          />
+        </div>
+      )}
       {skillView?.hint && (
         <div className="text-[10px] mt-1" style={{ color: 'var(--text-muted)' }}>
           {skillView.hint}
@@ -273,17 +316,18 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
         )}
         <div className="flex-1" />
         <button
-          draggable={selected}
-          onDragStart={selected ? (e) => {
+          draggable={canDrag}
+          onDragStart={canDrag ? (e) => {
             e.dataTransfer.setData('application/x-skill-block', JSON.stringify({
               type: 'ex', name: ex.Name, startFrame: 0,
               studentId: student.Id, targetId: effectiveTargetIds()[0] ?? student.Id, targetIds: effectiveTargetIds(), targetSummonIds,
+              ...(targetGroups.length > 0 ? { targetGroups: structuredClone(targetGroups), targetInteraction: skillInteraction, targetSelectionStatus: 'resolved' as const } : {}),
               ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
               skillRef: { kind: 'ex' }, triggerSource: 'manual', skillCost: baseSkillCost,
             }))
             e.dataTransfer.effectAllowed = 'copyMove'
           } : undefined}
-          className={`text-xs px-2 py-0.5 rounded border ${selected ? 'cursor-grab active:cursor-grabbing' : 'cursor-not-allowed opacity-40'}`}
+          className={`text-xs px-2 py-0.5 rounded border ${canDrag ? 'cursor-grab active:cursor-grabbing' : 'cursor-not-allowed opacity-40'}`}
           style={{ color: 'var(--text-secondary)', borderColor: 'var(--border)' }}
         >
           {t.skill.drag}

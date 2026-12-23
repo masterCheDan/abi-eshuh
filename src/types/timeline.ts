@@ -1,6 +1,7 @@
 import type { Student } from './student'
 import type { SkillRef, TriggerSource, TriggerEvidence } from '../domain/types'
 import type { CrabPart } from '../domain/oilCrab'
+import type { SkillInteractionKind, TargetGroupEntry } from '../domain/multiTarget'
 
 /** 时间轴上的一个技能块（仅记录事实，不包含推导数据） */
 export interface SkillBlock {
@@ -18,6 +19,13 @@ export interface SkillBlock {
   targetIds?: number[]
   /** 油桶蟹（bossId=14）单次技能显式指定的受击部位；省略时沿用自动切换规则。 */
   crabTarget?: CrabPart
+  /** 通用有序未合并目标分组（v8+ 事实来源，保留分段顺序与数量）。 */
+  targetGroups?: TargetGroupEntry[]
+  /** 目标交互类别（攻击/治疗/护盾/增益/控制），用于阶段与资格校验。 */
+  targetInteraction?: SkillInteractionKind
+  /** 当旧码导入或自动解析无法确定唯一合法目标时标记为 'pending_selection'。 */
+  targetSelectionStatus?: 'resolved' | 'pending_selection'
+  targetSelectionReason?: string
   /** 稳定事件 ID，用于分享码与召唤物目标跨导入复现。 */
   eventId?: string
   /** 可复现的召唤物目标引用（分享码导入时使用）。 */

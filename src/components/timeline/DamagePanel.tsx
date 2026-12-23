@@ -483,6 +483,37 @@ export function DamagePanel() {
                   {oilCrabCopy.damage.blockedBadge(oilCrabDamage.blockedEntries.length)}
                 </span>
               )}
+              {summary.transferredExpected > 0 && (
+                <span
+                  className="text-[9px] px-1.5 py-0.5 rounded font-mono font-semibold"
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                >
+                  传伤 {format(summary.transferredExpected)}
+                </span>
+              )}
+              {summary.incompleteCount > 0 && (
+                <span
+                  className="text-[9px] px-1.5 py-0.5 rounded font-semibold"
+                  style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
+                >
+                  含 {summary.incompleteCount} 项待核/待指定（总伤不完整）
+                </span>
+              )}
+            </div>
+          )}
+
+          {config.enabled && !computing && !oilCrabDamage && summary.byTarget.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 mt-1">
+              {summary.byTarget.map((item) => (
+                <span
+                  key={item.targetCatalogId}
+                  className="text-[9px] px-1.5 py-0.5 rounded font-mono"
+                  style={{ background: 'var(--bg-surface-alt)', color: 'var(--text-secondary)' }}
+                >
+                  {item.targetCatalogId} 直伤 {format(item.directExpected)}
+                  {item.transferredExpected > 0 ? ` / 传伤 ${format(item.transferredExpected)}` : ''}
+                </span>
+              ))}
             </div>
           )}
 

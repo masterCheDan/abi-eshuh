@@ -262,8 +262,8 @@ describe('oilCrabTargetModel', () => {
     expect(steelInP1.part).toBe('steel')
     expect(steelInP1.blocked).toBe('steel_unavailable_in_p1')
 
-    // left claw outside window -> window_closed without fallback
-    const leftClosed = evaluateOilCrabTargetState({
+    // left claw outside window in P1 -> same-phase window_closed stripped, EX allowed; NS still ex_only
+    const leftOutsideWindow = evaluateOilCrabTargetState({
       config,
       difficulty: 5,
       frame: 100,
@@ -271,8 +271,8 @@ describe('oilCrabTargetModel', () => {
       studentId: 10001,
       crabTarget: 'left',
     })
-    expect(leftClosed.part).toBe('left')
-    expect(leftClosed.blocked).toBe('window_closed')
+    expect(leftOutsideWindow.part).toBe('left')
+    expect(leftOutsideWindow.blocked).toBeUndefined()
 
     // left claw inside window with EX -> valid; with NS -> ex_only
     const leftExOpen = evaluateOilCrabTargetState({

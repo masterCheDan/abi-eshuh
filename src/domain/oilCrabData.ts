@@ -50,11 +50,21 @@ export const OIL_CRAB_GLOBAL_DAMAGE_TAKEN_MULTIPLIER = 0.5
 /** P2 每移除 1 层油桶，全体易伤 +5%。 */
 export const OIL_CRAB_DRUM_VULN_PER_STACK = 0.05
 
-/** P2 单次（同帧）油桶移除允许的层数范围（1..3 整数）。 */
+/** P2 单次（同帧）油桶移除允许的层数范围（按难度 N–EX=1, INS=3, T/L=5）。 */
 export const OIL_CRAB_DRUM_MIN_STACKS = 1
-export const OIL_CRAB_DRUM_MAX_STACKS = 3
+export const OIL_CRAB_DRUM_MAX_STACKS = 5
 
-/** P2 油桶移除后赋予的攻速/攻击 buff 持续时长（35 秒，不叠加）。 */
+/** EN0022Original02SteelDrumPassive06：各难度油桶层数上限（N–EX=1、INS=3、T/L=5）。 */
+export function oilCrabDrumMaxStacks(difficulty: number): number {
+  const diff = clampCrabDifficulty(difficulty)
+  if (diff <= 4) return 1
+  if (diff === 5) return 3
+  return 5
+}
+
+/** P2 油桶解除后赋予的攻击 +25%、攻速 +75%（持续 35 秒，不叠加）。 */
+export const OIL_CRAB_DRUM_ATK_BUFF_COEFF = 2500
+export const OIL_CRAB_DRUM_ASPD_BUFF_COEFF = 7500
 export const OIL_CRAB_DRUM_BUFF_DURATION_SECONDS = 35
 export const OIL_CRAB_DRUM_BUFF_DURATION_FRAMES = OIL_CRAB_DRUM_BUFF_DURATION_SECONDS * FPS
 

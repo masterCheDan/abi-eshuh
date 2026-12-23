@@ -2,14 +2,14 @@ import {
   OIL_CRAB_BASE_DEFENSE,
   OIL_CRAB_DIFFICULTY_RULES,
   OIL_CRAB_DRUM_BUFF_DURATION_FRAMES,
-  OIL_CRAB_DRUM_MAX_STACKS,
   OIL_CRAB_DRUM_MIN_STACKS,
   OIL_CRAB_DRUM_VULN_PER_STACK,
   OIL_CRAB_GLOBAL_DAMAGE_TAKEN_MULTIPLIER,
   OIL_CRAB_PART_ARMOR,
   clampCrabDifficulty,
+  oilCrabDrumMaxStacks,
 } from './oilCrabData'
-import type { CrabArmor, CrabBreakablePart, CrabPart } from './oilCrabData'
+import type { CrabArmor, CrabBreakablePart, CrabDifficulty, CrabPart } from './oilCrabData'
 
 export type { CrabArmor, CrabBreakablePart, CrabDifficulty, CrabDifficultyLabel, CrabPart, OilCrabDifficultyRule } from './oilCrabData'
 export {
@@ -18,6 +18,8 @@ export {
   OIL_CRAB_DIFFICULTY_INSANE,
   OIL_CRAB_DIFFICULTY_RULES,
   OIL_CRAB_DIFFICULTY_TORMENT,
+  OIL_CRAB_DRUM_ATK_BUFF_COEFF,
+  OIL_CRAB_DRUM_ASPD_BUFF_COEFF,
   OIL_CRAB_DRUM_BUFF_DURATION_FRAMES,
   OIL_CRAB_DRUM_BUFF_DURATION_SECONDS,
   OIL_CRAB_DRUM_MAX_STACKS,
@@ -28,6 +30,7 @@ export {
   OIL_CRAB_P2_BASE_DEFENSE,
   OIL_CRAB_PART_ARMOR,
   OIL_CRAB_RAID_CODE,
+  oilCrabDrumMaxStacks,
 } from './oilCrabData'
 
 export type CrabAction = 'EX' | 'NS' | 'AA'
@@ -156,11 +159,11 @@ function resolveTargetPart(
   return chosen ? chosen.part : 'belly'
 }
 
-function normalizeDrumStacks(stacks: number): number {
+function normalizeDrumStacks(stacks: number, difficulty: CrabDifficulty): number {
   if (!Number.isFinite(stacks)) return 0
   const truncated = Math.trunc(stacks)
   if (truncated < OIL_CRAB_DRUM_MIN_STACKS) return 0
-  return Math.min(OIL_CRAB_DRUM_MAX_STACKS, truncated)
+  return Math.min(oilCrabDrumMaxStacks(difficulty), truncated)
 }
 
 function resolveDrumState(
@@ -168,16 +171,17 @@ function resolveDrumState(
   phase: 1 | 2,
   p2Frame: number | undefined,
   frame: number,
+  difficulty: CrabDifficulty,
 ): { stacks: number; buffActive: boolean } {
   if (phase !== 2 || !drums || drums.length === 0) {
     return { stacks: 0, buffActive: false }
   }
 
-  // 同帧不重复叠：按帧去重，每次限制 1..3 整数。
+  // 同帧不重复叠：按帧去重，每次按难度限制上限（N–EX=1、INS=3、T/L=5）。
   const stacksByFrame = new Map<number, number>()
 
   for (const event of drums) {
-    const normalized = normalizeDrumStacks(event.stacks)
+    const normalized = normalizeDrumStacks(event.stacks, difficulty)
     if (normalized === 0) continue
     if (p2Frame !== undefined && event.frame < p2Frame) continue
     if (event.frame > frame) continue
@@ -204,7 +208,6 @@ function resolveBlockedReason(
   part: CrabPart,
   frame: number,
   action: CrabAction,
-  groggy: boolean,
   p1EndFrame: number,
 ): string | undefined {
   const inTransition =
@@ -227,9 +230,7 @@ function resolveBlockedReason(
       if (action !== 'EX') {
         return 'ex_only'
       }
-      if (!isWindowActive(config.windows, part, frame)) {
-        return 'window_closed'
-      }
+      // 第2步已确认：同阶段内部剥离开放窗口拦截，保留技能种类限制（双螯仅 EX）。
     }
     return undefined
   }
@@ -242,9 +243,7 @@ function resolveBlockedReason(
     if (action !== 'EX') {
       return 'ex_only'
     }
-    if (!groggy && !isWindowActive(config.windows, 'steel', frame)) {
-      return 'window_closed'
-    }
+    // 第2步已确认：同阶段内部剥离开放窗口拦截，保留技能种类限制（钢螯仅 EX）。
   }
   return undefined
 }
@@ -263,10 +262,10 @@ export function crabState(
   const part = resolveTargetPart(config.targets, phase, config.p2Frame, frame, action, studentId)
   const armor = OIL_CRAB_PART_ARMOR[part]
   const groggy = phase === 2 && isWindowActive(config.windows, 'groggy', frame)
-  const blocked = resolveBlockedReason(config, phase, part, frame, action, groggy, p1EndFrame)
+  const blocked = resolveBlockedReason(config, phase, part, frame, action, p1EndFrame)
 
   const allBroken = isAllPartsBrokenAtFrame(config.broken, frame, p1EndFrame)
-  const { stacks: drumStacks, buffActive: drumBuff } = resolveDrumState(config.drums, phase, config.p2Frame, frame)
+  const { stacks: drumStacks, buffActive: drumBuff } = resolveDrumState(config.drums, phase, config.p2Frame, frame, diff)
 
   let damagedRatio = 1
 

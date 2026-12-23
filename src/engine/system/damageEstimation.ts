@@ -9,7 +9,12 @@ import {
   type StatTuple,
 } from '../../domain/characterStats'
 import type { Student } from '../../types/student'
-import type { CrabPart } from '../../domain/oilCrab'
+import {
+  OIL_CRAB_DRUM_ASPD_BUFF_COEFF,
+  OIL_CRAB_DRUM_ATK_BUFF_COEFF,
+  type CrabPart,
+} from '../../domain/oilCrab'
+import type { ResolvedTargetStats } from '../../domain/multiTarget'
 import type { BattleEnv } from '../model/types'
 import type { ActiveEffect, PendingEffect } from './effectRuntime'
 import { crabActionForSkill, isOilCrabEnv, resolveOilCrabState, type CrabState } from './oilCrabRuntime'
@@ -105,6 +110,8 @@ export function estimateDamage(input: {
   preBattle?: PreBattleStudentStats
   isNormalAttack?: boolean
   crab?: CrabState
+  /** 释放时锁定的子单位/阶段真实面板（由多目标目录解析，缺失时不补零）。 */
+  targetStatsOverride?: ResolvedTargetStats
 }): DamageEstimate {
   const { student, env, config, pending, scale, enemyBuffs: b } = input
   const crab = input.crab ?? (isOilCrabEnv(env)
@@ -120,8 +127,8 @@ export function estimateDamage(input: {
   const a = crab?.drumBuff
     ? {
         ...input.attackerBuffs,
-        AttackPower_Coefficient: (input.attackerBuffs.AttackPower_Coefficient ?? 0) + 2500,
-        AttackSpeed_Coefficient: (input.attackerBuffs.AttackSpeed_Coefficient ?? 0) + 2500,
+        AttackPower_Coefficient: (input.attackerBuffs.AttackPower_Coefficient ?? 0) + OIL_CRAB_DRUM_ATK_BUFF_COEFF,
+        AttackSpeed_Coefficient: (input.attackerBuffs.AttackSpeed_Coefficient ?? 0) + OIL_CRAB_DRUM_ASPD_BUFF_COEFF,
       }
     : input.attackerBuffs
   const effect = pending.effect
@@ -136,7 +143,7 @@ export function estimateDamage(input: {
   if (!effect.Scale?.length || !Number.isFinite(scale) || scale < 0) reasons.push('缺少有效伤害倍率')
   if (effect.SourceStat != null && !['AttackPower', 'DefensePower'].includes(effect.SourceStat)) reasons.push('未支持的伤害来源属性')
   if (effect.CriticalCheck != null && !['Check', 'Always', 'Never'].includes(effect.CriticalCheck)) reasons.push('未支持的暴击规则')
-  const effectiveArmor = crab ? crab.armor : env.armorType
+  const effectiveArmor = crab ? crab.armor : (input.targetStatsOverride?.armorType ?? env.armorType)
   const armor = ARMOR[student.BulletType]?.[effectiveArmor]
   if (armor == null) reasons.push('未知攻击或护甲类型')
   const terrainKey = TERRAIN_KEYS[env.terrain]
@@ -165,7 +172,18 @@ export function estimateDamage(input: {
   const boss = env.bossId > 0
     ? BOSS_DB[String(env.bossId)] ?? Object.values(BOSS_DB).find(item => item.Id === env.bossId) ?? null
     : null
-  const enemy = resolveBossEnemyInfo(config, boss, env.difficulty).enemy
+  const baseEnemy = resolveBossEnemyInfo(config, boss, env.difficulty).enemy
+  const override = input.targetStatsOverride
+  const enemy = override
+    ? {
+        ...baseEnemy,
+        ...(override.level !== undefined ? { level: override.level } : {}),
+        ...(override.defense !== undefined ? { defense: override.defense } : {}),
+        ...(override.evasion !== undefined ? { evasion: override.evasion } : {}),
+        ...(override.criticalResistance !== undefined ? { criticalResistance: override.criticalResistance } : {}),
+        ...(override.criticalDamageResistance !== undefined ? { criticalDamageResistance: override.criticalDamageResistance } : {}),
+      }
+    : baseEnemy
 
   const source = effect.SourceStat ?? 'AttackPower'
   const attack = resolveCombatStat(

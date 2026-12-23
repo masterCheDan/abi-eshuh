@@ -9,7 +9,15 @@ import { StudentAvatar } from '../student-panel/StudentAvatar'
 import { SkillIcon } from './SkillIcon'
 import { useBossStore } from '../../stores/useBossStore'
 import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
+import {
+  resolvePhaseAtFrame,
+  validateTargetGroups,
+  type TargetGroupEntry,
+} from '../../domain/multiTarget'
+import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
 import { OilCrabPartPicker } from '../boss-panel/OilCrabPartPicker'
+import { MultiTargetGroupPicker } from '../boss-panel/MultiTargetGroupPicker'
+import { inferSkillInteraction } from '../boss-panel/multiTargetGroupUtils'
 import { useI18n, tpl } from '../../i18n'
 import { TargetPicker } from './TargetPicker'
 import { SummonTargetPicker } from './SummonTargetPicker'
@@ -213,8 +221,12 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
     const squadStudents = useMemo(() => slots.filter(slot => slot.student).map(slot => slot.student!), [slots])
     const [targetIds, setTargetIds] = useState<number[]>([])
     const [targetSummonIds, setTargetSummonIds] = useState<string[]>([])
+    const [targetGroups, setTargetGroups] = useState<TargetGroupEntry[]>([])
     const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(undefined)
-    const isOilCrab = useBossStore((s) => s.selectedBossId === OIL_CRAB_BOSS_ID)
+    const selectedBossId = useBossStore((s) => s.selectedBossId)
+    const selectedDifficulty = useBossStore((s) => s.selectedDifficulty)
+    const mtConfig = useMultiTargetStore((s) => s.config)
+    const isOilCrab = selectedBossId === OIL_CRAB_BOSS_ID
     const simulation = useSimulationStore((s) => s.result)
     const activeSummons = useMemo(() => activeSummonsAtFrame(simulation?.effectAudit, 0), [simulation?.effectAudit])
     const ref = gearLevel > 0 && student.Skills.G ? { kind: 'gear_public' } as const : { kind: 'public' } as const
@@ -229,15 +241,27 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
     const automatic = scheduling.enabled && scheduling.nsModes[slotIndex] === 'automatic'
     const activeEligibility = rules.nsScheduling.eligibility(student, gearLevel, scheduling.ruleVersion)
     const policy = rules.targeting.policy(ns.Effects)
+    const nsInteraction = useMemo(() => inferSkillInteraction(ns.Effects), [ns.Effects])
     const needsAutoTarget = !eligibility.inheritExTarget && (policy === 'formation' || policy === 'select-ally' || policy === 'select-any')
     const autoTargetIds = scheduling.nsTargets?.[slotIndex] ?? []
     const selectedTargetIds = resolvedTargetIds(policy, student.Id, targetIds)
     const targetsEnemy = isManualTargetPolicy(policy) ? targetIds.includes(-1) : (policy === 'boss' || policy === 'mixed')
     const showOilCrabPicker = isOilCrab && targetsEnemy
     const effectiveCrabTarget = showOilCrabPicker ? crabTarget : undefined
+    const showMultiTargetPicker = !automatic && selectedBossId > 0 && !isOilCrab && (
+        targetsEnemy || nsInteraction === 'heal' || nsInteraction === 'shield' || nsInteraction === 'buff'
+    )
+    const nsGroupsValid = useMemo(() => {
+        if (!showMultiTargetPicker || targetGroups.length === 0) return true
+        const phase = resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, 0)
+        return validateTargetGroups(selectedBossId, selectedDifficulty, phase, targetGroups, {
+            action: 'NS',
+            interaction: nsInteraction,
+        }).valid
+    }, [showMultiTargetPicker, targetGroups, mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, selectedBossId, selectedDifficulty, nsInteraction])
 
     const handleAddNs = () => {
-        if (automatic) return
+        if (automatic || !nsGroupsValid) return
         addSkillBlock(slotIndex, {
             type: 'ns',
             name: ns.Name,
@@ -246,6 +270,7 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
             targetId: selectedTargetIds[0] ?? student.Id,
             targetIds: selectedTargetIds,
             targetSummonIds,
+            ...(targetGroups.length > 0 ? { targetGroups: structuredClone(targetGroups), targetInteraction: nsInteraction, targetSelectionStatus: 'resolved' as const } : {}),
             ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
             skillRef: ref,
             triggerSource: 'manual',
@@ -287,6 +312,20 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
                     ))}
                 </div>
             </div>
+            {showMultiTargetPicker && (
+                <div className="px-3 pb-2">
+                    <MultiTargetGroupPicker
+                        bossId={selectedBossId}
+                        difficulty={selectedDifficulty}
+                        frame={0}
+                        action="NS"
+                        interaction={nsInteraction}
+                        value={targetGroups}
+                        onChange={setTargetGroups}
+                        compact
+                    />
+                </div>
+            )}
             {(!canAutomate || automatic && !activeEligibility.eligible) && <details className="mx-3 mb-2 text-[11px]" style={{ color: automatic ? 'var(--danger)' : 'var(--text-muted)' }}>
                 <summary className="cursor-pointer w-fit">{automatic ? t.skill.ns_paused : t.skill.ns_unavailable}</summary>
                 <p className="mt-1 leading-relaxed">{hasNsFacts ? t.skill.ns_existing_events : automatic && canAutomate && !activeEligibility.eligible ? t.skill.ns_upgrade : t.skill.ns_manual_help}</p>
@@ -347,24 +386,26 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
             </div>
             <div className="flex items-center justify-end gap-1.5 px-3 pb-2.5 pt-1">
                 <button
-                    draggable
-                    onDragStart={(e) => {
+                    draggable={nsGroupsValid}
+                    onDragStart={nsGroupsValid ? (e) => {
                         e.dataTransfer.setData('application/x-skill-block', JSON.stringify({
                             type: 'ns', name: ns.Name, startFrame: 0,
                             studentId: student.Id, targetId: selectedTargetIds[0] ?? student.Id, targetIds: selectedTargetIds, targetSummonIds,
+                            ...(targetGroups.length > 0 ? { targetGroups: structuredClone(targetGroups), targetInteraction: nsInteraction, targetSelectionStatus: 'resolved' as const } : {}),
                             ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
                             skillRef: ref, triggerSource: 'manual',
                         }))
                         e.dataTransfer.effectAllowed = 'copyMove'
-                    }}
-                    className="text-[11px] px-2 py-0.5 rounded border cursor-grab active:cursor-grabbing"
+                    } : undefined}
+                    className={`text-[11px] px-2 py-0.5 rounded border ${nsGroupsValid ? 'cursor-grab active:cursor-grabbing' : 'cursor-not-allowed opacity-40'}`}
                     style={{ color: 'var(--text-secondary)', borderColor: 'var(--border)' }}
                 >
                     {t.skill.drag}
                 </button>
                 <button
                     onClick={handleAddNs}
-                    className="text-[11px] px-2 py-0.5 rounded font-medium skill-action"
+                    disabled={!nsGroupsValid}
+                    className={`text-[11px] px-2 py-0.5 rounded font-medium ${nsGroupsValid ? 'skill-action' : 'skill-action-disabled'}`}
                 >
                     {t.skill.add}
                 </button>

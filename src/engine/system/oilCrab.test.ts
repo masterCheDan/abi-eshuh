@@ -178,39 +178,38 @@ describe('Oil Crab (bossId=14) engine integration', () => {
     expect(mysDmg.factors.damageMultiplier).toBeCloseTo(0.5 * 1, 6)
   })
 
-  it('diagnoses blocked targets explicitly, excludes blocked hits from damage, and does not apply blocked debuffs', () => {
+  it('diagnoses blocked targets explicitly (ex_only / transition), excludes blocked hits from damage, and does not apply blocked debuffs', () => {
     const caster = makeAttacker(901021, 'Mystic')
-    caster.Skills.E.Effects = [
+    caster.Skills.P.Effects = [
       { Type: 'Buff', Target: 'Enemy', Stat: 'DefensePower_Coefficient', Value: [[-3000]], Duration: 10000, ApplyFrame: 0, Channel: 1 },
       { Type: 'Damage', Target: 'Enemy', Scale: [10000], Hits: [10000], CriticalCheck: 'Never', ApplyFrame: 0 },
     ]
     const oilCrab: CrabConfig = {
-      // left window is NOT open at F50 -> window_closed; transition at F100..200 -> transition
-      windows: [{ kind: 'left', start: 20, end: 40 }],
+      // left claw is EX-only -> NS at F50 is blocked with ex_only; transition at F100..200 -> transition
       transitionStart: 100,
       p2Frame: 200,
-      targets: [{ frame: 0, part: 'left', action: 'EX' }],
+      targets: [{ frame: 0, part: 'left', action: 'all' }],
     }
     const result = new SimulationEngine().simulateInput({
       env: makeEnv(makeDamageConfig([caster]), oilCrab, { maxFrame: 250 }),
       formation: { mode: 'normal', slots: [caster.Id] },
       students: new Map([[caster.Id, caster]]),
       intents: [
-        { id: 'blocked-ex', frame: 50, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+        { id: 'blocked-ns', frame: 50, type: 'NS_TRIGGER', issuerId: caster.Id, targetIds: [-1], priority: 2, skillRef: { kind: 'public' }, triggerSource: 'manual', trigger: { source: 'manual', reasons: ['interval'] } },
       ],
     })
 
     expect(result.errors).toEqual([])
     const blockedDiags = result.schedulingDiagnostics.filter(d => d.code === 'OIL_CRAB_TARGET_BLOCKED')
-    expect(blockedDiags.some(d => d.frame === 50 && d.message === 'window_closed')).toBe(true)
+    expect(blockedDiags.some(d => d.frame === 50 && d.message === 'ex_only')).toBe(true)
     expect(result.effectAudit).toContainEqual(expect.objectContaining({
       frame: 50,
       action: 'rejected',
-      detail: 'oil_crab_blocked:left:window_closed',
+      detail: 'oil_crab_blocked:left:ex_only',
     }))
     const blockedEntry = result.effectLedger.find(e => e.frame === 50)!
     expect(blockedEntry.crabPart).toBe('left')
-    expect(blockedEntry.damage).toEqual({ status: 'unsupported', reasons: ['window_closed'] })
+    expect(blockedEntry.damage).toEqual({ status: 'unsupported', reasons: ['ex_only'] })
     expect(summarizeDamage(result.effectLedger, 250)).toMatchObject({ expected: 0, estimated: 0, excluded: 1 })
   })
 
@@ -303,7 +302,7 @@ describe('Oil Crab (bossId=14) engine integration', () => {
     expect(p2Dmg.factors.attack).toBe(1500)
   })
 
-  it('grants +100% cost regen during crane groggy window and non-stacking +25% ATK & AttackSpeed for 35s during drumBuff', () => {
+  it('grants +100% cost regen during crane groggy window and non-stacking +25% ATK & +75% AttackSpeed for 35s during drumBuff', () => {
     const unit = makeAttacker(901041, 'Mystic')
     const students = new Map([[unit.Id, unit]])
     const lanes = baselineLanes([unit])
@@ -430,14 +429,13 @@ describe('Oil Crab (bossId=14) engine integration', () => {
     expect(withIgnoredCrab.effectLedger[0].crabPart).toBeUndefined()
   })
 
-  it('keeps P2 DoT ticks locked to their original part (steel) after target switch and respects half-open windows [start, end)', () => {
+  it('keeps P2 DoT ticks locked to their original part (steel) after target switch without same-phase window_closed blocking', () => {
     const dotCaster = makeAttacker(901061, 'Explosion')
     dotCaster.Skills.E.Effects = [
       { Type: 'DamageDebuff', Target: 'Enemy', Scale: [10000], Hits: [10000], ApplyFrame: 0, Duration: 4000, Period: 1000, Icon: 'Burn' },
     ]
     const oilCrab: CrabConfig = {
       p2Frame: 100,
-      // steel window [100, 200): F110, F140, F170 are open; F200 is closed (half-open right boundary).
       windows: [{ kind: 'steel', start: 100, end: 200 }],
       targets: [
         { frame: 100, part: 'steel', action: 'EX' },
@@ -450,7 +448,6 @@ describe('Oil Crab (bossId=14) engine integration', () => {
       formation: { mode: 'normal', slots: [dotCaster.Id] },
       students: new Map([[dotCaster.Id, dotCaster]]),
       intents: [
-        // F110 -> ticks at F110, F140, F170 (steel open), F200 (steel closed -> blocked), F230 (steel closed -> blocked).
         { id: 'p2-burn', frame: 110, type: 'EX_CAST', issuerId: dotCaster.Id, targetIds: [-1], priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
       ],
     })
@@ -459,11 +456,7 @@ describe('Oil Crab (bossId=14) engine integration', () => {
     const ticks = result.effectLedger.filter(e => e.effectType === 'DamageDebuff')
     expect(ticks.map(t => t.frame)).toEqual([110, 140, 170, 200, 230])
     expect(ticks.every(t => t.crabPart === 'steel')).toBe(true)
-
-    const openTicks = ticks.filter(t => t.frame < 200)
-    expect(openTicks.every(t => supported(t.damage).factors.defense === 10000)).toBe(true)
-    const closedTicks = ticks.filter(t => t.frame >= 200)
-    expect(closedTicks.every(t => t.damage?.status === 'unsupported' && t.damage.reasons[0] === 'window_closed')).toBe(true)
+    expect(ticks.every(t => supported(t.damage).factors.defense === 10000)).toBe(true)
   })
 
   it('filters weakTypeOnly per entry crabPart armor rather than global armorType across mixed parts', () => {
@@ -707,7 +700,7 @@ describe('Oil Crab (bossId=14) engine integration', () => {
     expect(withTarget.effectLedger[0].crabPart).toBeUndefined()
   })
 
-  it('rejects invalid crabTarget part names and unsupported windows/phases/actions atomically without fallback', () => {
+  it('rejects invalid crabTarget part names and unsupported phases/actions/breaks atomically while ignoring same-phase windows', () => {
     const caster = makeAttacker(901131, 'Mystic')
     const oilCrab: CrabConfig = {
       transitionStart: 120,
@@ -718,6 +711,20 @@ describe('Oil Crab (bossId=14) engine integration', () => {
         { kind: 'steel', start: 220, end: 260 },
       ],
     }
+
+    // Same-phase EX outside window succeeds (window_closed stripped)
+    const allowedOutsideWindow = new SimulationEngine().simulateInput({
+      env: makeEnv(makeDamageConfig([caster]), oilCrab, { maxFrame: 300 }),
+      formation: { mode: 'normal', slots: [caster.Id] },
+      students: new Map([[caster.Id, caster]]),
+      intents: [
+        { id: 'p1-left-no-win', frame: 60, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'left', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+        { id: 'p2-steel-no-win', frame: 270, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'steel', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+      ],
+    })
+    expect(allowedOutsideWindow.errors).toEqual([])
+    expect(allowedOutsideWindow.effectLedger.map((e) => e.crabPart)).toEqual(['left', 'steel'])
+
     const cases: Array<{ label: string; intent: Intent; expectedToken: string }> = [
       {
         label: 'unknown part',
@@ -728,11 +735,6 @@ describe('Oil Crab (bossId=14) engine integration', () => {
         label: 'steel in P1',
         intent: { id: 'p1-steel', frame: 30, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'steel', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
         expectedToken: 'steel_unavailable_in_p1',
-      },
-      {
-        label: 'left outside window',
-        intent: { id: 'p1-left-closed', frame: 60, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'left', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
-        expectedToken: 'window_closed',
       },
       {
         label: 'broken ship',
@@ -755,9 +757,9 @@ describe('Oil Crab (bossId=14) engine integration', () => {
         expectedToken: 'part_unavailable_in_p2',
       },
       {
-        label: 'steel outside window in P2',
-        intent: { id: 'p2-steel-closed', frame: 270, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'steel', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
-        expectedToken: 'window_closed',
+        label: 'NS on EX-only steel in P2',
+        intent: { id: 'p2-ns-steel', frame: 230, type: 'NS_TRIGGER', issuerId: caster.Id, targetIds: [-1], crabTarget: 'steel', priority: 2, skillRef: { kind: 'public' }, triggerSource: 'manual', trigger: { source: 'manual', reasons: ['interval'] } },
+        expectedToken: 'ex_only',
       },
     ]
 
@@ -788,7 +790,7 @@ describe('Oil Crab (bossId=14) engine integration', () => {
     expect(costCheck.costHistory[500]).toBe(501 * 700)
   })
 
-  it('moves explicit crabTarget along with a skill event and re-validates at the new frame', () => {
+  it('moves explicit crabTarget along with a skill event and re-validates phase/eligibility at the new frame', () => {
     const caster = makeAttacker(901141, 'Mystic')
     const students = new Map([[caster.Id, caster]])
     const oilCrab: CrabConfig = {
@@ -835,25 +837,27 @@ describe('Oil Crab (bossId=14) engine integration', () => {
     expect(at80.effectLedger[0]).toMatchObject({ frame: 100, crabPart: 'left' })
     expect(supported(at80.effectLedger[0].damage).factors.damageMultiplier).toBeCloseTo(0.35, 6)
 
+    // Still in P1 outside window -> succeeds (window_closed stripped)
     const at140 = runAt(140)
-    expect(at140.errors).toEqual([expect.objectContaining({ frame: 140, type: 'INVALID_TARGET' })])
-    expect(at140.errors[0].message).toContain('window_closed')
-    expect(at140.effectLedger).toHaveLength(0)
+    expect(at140.errors).toEqual([])
+    expect(at140.effectLedger).toHaveLength(1)
+    expect(at140.effectLedger[0]).toMatchObject({ frame: 160, crabPart: 'left' })
 
+    // Moved across P2 -> rejected with part_unavailable_in_p2
     const at220 = runAt(220)
     expect(at220.errors).toEqual([expect.objectContaining({ frame: 220, type: 'INVALID_TARGET' })])
     expect(at220.errors[0].message).toContain('part_unavailable_in_p2')
     expect(at220.effectLedger).toHaveLength(0)
   })
 
-  it('locks DoT ticks to explicit crabTarget across global target switches and blocks ticks after window closes', () => {
+  it('locks DoT ticks to explicit crabTarget across global target switches without same-phase window_closed, and clears at P2', () => {
     const dotCaster = makeAttacker(901151, 'Explosion')
     dotCaster.Skills.E.Effects = [
       { Type: 'DamageDebuff', Target: 'Enemy', Scale: [10000], Hits: [10000], ApplyFrame: 0, Duration: 5000, Period: 1000, Icon: 'Burn' },
     ]
     const oilCrab: CrabConfig = {
-      p2Frame: 250,
-      windows: [{ kind: 'left', start: 0, end: 120 }],
+      p2Frame: 150,
+      windows: [{ kind: 'left', start: 0, end: 100 }],
       targets: [
         { frame: 0, part: 'belly', action: 'all' },
         { frame: 40, part: 'ship', action: 'all' },
@@ -871,15 +875,9 @@ describe('Oil Crab (bossId=14) engine integration', () => {
 
     expect(result.errors).toEqual([])
     const ticks = result.effectLedger.filter(e => e.effectType === 'DamageDebuff')
-    expect(ticks.map(t => t.frame)).toEqual([20, 50, 80, 110, 140, 170])
+    // Ticks at F20, F50, F80, F110, F140 stay on 'left' (including F110/F140 outside window); cleared at P2 (F150).
+    expect(ticks.map(t => t.frame)).toEqual([20, 50, 80, 110, 140])
     expect(ticks.every(t => t.crabPart === 'left')).toBe(true)
-
-    const openTicks = ticks.filter(t => t.frame < 120)
-    expect(openTicks).toHaveLength(4)
-    expect(openTicks.every(t => supported(t.damage).factors.armorMultiplier === 0.5 && supported(t.damage).factors.defense === 1200)).toBe(true)
-
-    const closedTicks = ticks.filter(t => t.frame >= 120)
-    expect(closedTicks).toHaveLength(2)
-    expect(closedTicks.every(t => t.damage?.status === 'unsupported' && t.damage.reasons[0] === 'window_closed')).toBe(true)
+    expect(ticks.every(t => supported(t.damage).factors.armorMultiplier === 0.5 && supported(t.damage).factors.defense === 1200)).toBe(true)
   })
 })
