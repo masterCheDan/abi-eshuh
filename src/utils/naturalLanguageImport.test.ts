@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import type { Student, SquadType, SkillEffect } from '../types/student'
-import type { StudentLane } from '../types/timeline'
+import type { SkillBlock, StudentLane } from '../types/timeline'
+import type { CrabPart } from '../domain/oilCrab'
 import { exportNaturalLanguage } from './planExport'
+
+type SkillBlockWithCrabTarget = SkillBlock & { crabTarget?: CrabPart }
 import {
   formatFrameTime,
   looksLikeNaturalLanguagePlan,
@@ -370,5 +373,84 @@ describe('naturalLanguageImport', () => {
     expect(looksLikeNaturalLanguagePlan('[编队]\nstriker:未花')).toBe(true)
     expect(looksLikeNaturalLanguagePlan('0:23.333 未花 Kyrie Eleison -> Boss')).toBe(true)
     expect(looksLikeNaturalLanguagePlan('eyJ2ZXIiOiI1LjAuMCJ9')).toBe(false)
+  })
+
+  it('round-trips per-skill crabTarget via exportNaturalLanguage and parseNaturalLanguageImport', () => {
+    const { mika, hoshinoSwimsuit, roster } = buildRoster()
+    const mikaSkills: SkillBlockWithCrabTarget[] = [
+      { type: 'ex', name: mika.Skills.E.Name, startFrame: 120, studentId: mika.Id, targetIds: [-1], targetId: -1 },
+      { type: 'ex', name: mika.Skills.E.Name, startFrame: 240, studentId: mika.Id, targetIds: [-1], targetId: -1, crabTarget: 'belly' },
+      { type: 'ex', name: mika.Skills.E.Name, startFrame: 360, studentId: mika.Id, targetIds: [-1], targetId: -1, crabTarget: 'left' },
+      { type: 'ex', name: mika.Skills.E.Name, startFrame: 480, studentId: mika.Id, targetIds: [-1, hoshinoSwimsuit.Id], targetId: -1, crabTarget: 'right' },
+      { type: 'ex', name: mika.Skills.E.Name, startFrame: 600, studentId: mika.Id, targetIds: [-1], targetId: -1, crabTarget: 'ship' },
+      { type: 'ex', name: mika.Skills.E.Name, startFrame: 720, studentId: mika.Id, targetIds: [-1], targetId: -1, crabTarget: 'steel' },
+    ]
+    const lanes: StudentLane[] = [
+      { slotIndex: 0, label: 'STRIKER 1', student: mika, studentId: mika.Id, skills: mikaSkills },
+      { slotIndex: 1, label: 'STRIKER 2', student: hoshinoSwimsuit, studentId: hoshinoSwimsuit.Id, skills: [] },
+    ]
+
+    const exported = exportNaturalLanguage(lanes)
+    expect(exported).toContain('-> Boss\n')
+    expect(exported).toContain('-> Boss(蟹腹)')
+    expect(exported).toContain('-> Boss(左螯)')
+    expect(exported).toContain('-> Boss(右螯), 星野（泳装）')
+    expect(exported).toContain('-> Boss(损坏的船体)')
+    expect(exported).toContain('-> Boss(钢铁蟹螯)')
+
+    const imported = parseNaturalLanguageImport(exported, roster, { maxFrame: 5400 })
+    expect(imported.canApply).toBe(true)
+    expect(imported.errorCount).toBe(0)
+    expect(imported.preview.events.map(e => [e.frame, e.targetIds, e.crabTarget])).toEqual([
+      [120, [-1], undefined],
+      [240, [-1], 'belly'],
+      [360, [-1], 'left'],
+      [480, [-1, hoshinoSwimsuit.Id], 'right'],
+      [600, [-1], 'ship'],
+      [720, [-1], 'steel'],
+    ])
+    const restoredBlocks = imported.plan!.lanes[0].skills as SkillBlockWithCrabTarget[]
+    expect(restoredBlocks.map(b => [b.startFrame, b.targetIds, b.crabTarget])).toEqual([
+      [120, [-1], undefined],
+      [240, [-1], 'belly'],
+      [360, [-1], 'left'],
+      [480, [-1, hoshinoSwimsuit.Id], 'right'],
+      [600, [-1], 'ship'],
+      [720, [-1], 'steel'],
+    ])
+  })
+
+  it('parses shorthand crabTarget forms and rejects invalid or conflicting crab parts without silent fallback', () => {
+    const { mika, roster } = buildRoster()
+    const validText = [
+      '100帧 未花 EX Boss（左螯）',
+      '200帧 未花 EX Boss:ship',
+      '300帧 未花 EX 钢螯',
+      '400帧 未花 EX right',
+      '500帧 未花 EX Boss',
+    ].join('\n')
+    const valid = parseNaturalLanguageImport(validText, roster, { maxFrame: 5400 })
+    expect(valid.canApply).toBe(true)
+    expect(valid.preview.events.map(e => [e.frame, e.caster.Id, e.targetIds, e.crabTarget])).toEqual([
+      [100, mika.Id, [-1], 'left'],
+      [200, mika.Id, [-1], 'ship'],
+      [300, mika.Id, [-1], 'steel'],
+      [400, mika.Id, [-1], 'right'],
+      [500, mika.Id, [-1], undefined],
+    ])
+
+    const invalidText = [
+      '100帧 未花 EX Boss(未知部位)',
+      '200帧 未花 EX Boss()',
+      '300帧 未花 EX Boss(左螯), Boss(右螯)',
+    ].join('\n')
+    const invalid = parseNaturalLanguageImport(invalidText, roster, { maxFrame: 5400 })
+    expect(invalid.canApply).toBe(false)
+    expect(invalid.plan).toBeNull()
+    expect(invalid.issues.map(i => [i.lineNumber, i.code])).toEqual([
+      [1, 'unknown_target'],
+      [2, 'unknown_target'],
+      [3, 'unknown_target'],
+    ])
   })
 })

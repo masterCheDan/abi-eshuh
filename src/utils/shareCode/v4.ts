@@ -1,10 +1,15 @@
 /** 分享码 v4：严格校验、规范化 slot，并保存可复现的事件事实。 */
 import type { SkillRef, TriggerEvidence } from '../../engine'
+import type { CrabPart } from '../../domain/oilCrab'
 import { normalizeTrigger } from '../../domain/triggerEvidence'
 import type { StudentLane } from '../../types/timeline'
 import type { SquadSlot } from '../../types/squad'
 
 export const VERSION = '4.0.0' as const
+export const CRAB_PARTS = ['belly', 'left', 'right', 'ship', 'steel'] as const
+export function isCrabPart(value: unknown): value is CrabPart {
+  return value === 'belly' || value === 'left' || value === 'right' || value === 'ship' || value === 'steel'
+}
 const armorTypes = ['LightArmor', 'HeavyArmor', 'Unarmed', 'ElasticArmor', 'CompositeArmor'] as const
 const skillKinds = new Set<SkillRef['kind']>(['ex', 'public', 'gear_public', 'passive', 'weapon_passive', 'extra_passive', 'extra_ex'])
 
@@ -23,6 +28,7 @@ export interface ImportEventV4 {
   skillCost?: number
   skillDuration?: number
   overrideOffset?: number
+  crabTarget?: CrabPart
 }
 export interface ImportDataV4 {
   levels?: Array<[number, number, number] | null>
@@ -156,6 +162,7 @@ export function decode(raw: string): ImportDataV4 | null {
       if (rawEvent.skillCost != null && (typeof rawEvent.skillCost !== 'number' || !Number.isFinite(rawEvent.skillCost) || rawEvent.skillCost < 0)) return null
       if (rawEvent.skillDuration != null && (!finiteInt(rawEvent.skillDuration) || rawEvent.skillDuration < 0)) return null
       if (rawEvent.overrideOffset != null && !finiteInt(rawEvent.overrideOffset)) return null
+      if (rawEvent.crabTarget !== undefined && !isCrabPart(rawEvent.crabTarget)) return null
       seen.add(rawEvent.eventId)
       skills.push({ ...rawEvent, ...normalized, eventId: rawEvent.eventId, frame: rawEvent.frame, casterSlot: rawEvent.casterSlot, targetSlots: rawEvent.targetSlots, skillRef: rawEvent.skillRef })
     }

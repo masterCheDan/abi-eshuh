@@ -2,9 +2,9 @@
  * 分享码编/解码主入口
  *
  * 版本路由策略：
- * - 编码始终使用最新版本 (v6 紧凑二进制格式)
+ * - 未指定单技能油桶蟹部位时保持 v6 紧凑二进制格式；存在显式 crabTarget 时自动升级为 v7 紧凑扩展
  * - 解码时自动检测魔数/格式/版本号，路由到对应 codec
- * - v6 使用紧凑二进制 (魔数 0xAE + 版本 0x06 + varint + 帧差分 + CRC-32)
+ * - v6/v7 使用紧凑二进制 (魔数 0xAE + 版本 0x06/0x07 + varint + 帧差分 + CRC-32)
  * - v1–v5 使用 JSON 格式，v001 使用管道分隔格式
  */
 
@@ -17,6 +17,7 @@ import * as v3 from './shareCode/v3'
 import * as v4 from './shareCode/v4'
 import * as v5 from './shareCode/v5'
 import * as v6 from './shareCode/v6'
+import * as v7 from './shareCode/v7'
 import { base64ToBytes } from './shareCode/binary'
 import type { NsSchedulingConfig } from '../domain/rules/nsSchedulingRules'
 import type { DamageConfig } from '../domain/damage'
@@ -39,6 +40,7 @@ export type { ImportDataV3, ImportEventV3 } from './shareCode/v3'
 export type { ImportDataV4, ImportEventV4 } from './shareCode/v4'
 export type { ImportDataV5 } from './shareCode/v5'
 export type { ImportDataV6 } from './shareCode/v6'
+export type { ImportDataV7, ImportEventV7 } from './shareCode/v7'
 
 export const MAX_SHARE_CODE_LENGTH = 65_536
 const MAX_DECODED_BYTES = 49_152
@@ -60,6 +62,22 @@ const TEXT_CODECS: Record<string, TextCodecEntry> = {
 
 const CURRENT_VERSION = v6.VERSION
 const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
+
+function hasAnyCrabTarget(lanes: StudentLane[]): boolean {
+  let found = false
+  for (const lane of lanes) {
+    for (const skill of lane.skills) {
+      const crabTarget = (skill as StudentLane['skills'][number] & { crabTarget?: unknown }).crabTarget
+      if (crabTarget !== undefined) {
+        if (!v7.isCrabPart(crabTarget)) {
+          throw new Error(`Invalid crabTarget: ${String(crabTarget)}`)
+        }
+        found = true
+      }
+    }
+  }
+  return found
+}
 
 /* ══════════════════════════════════════════════════════
    公开 API
@@ -94,6 +112,23 @@ export function encodeShareCode(
   squadMode?: SquadMode,
   raidId?: number,
 ): ShareCodeResult {
+  if (hasAnyCrabTarget(lanes)) {
+    const code = v7.encode(
+      lanes,
+      bossId,
+      difficulty,
+      armorType,
+      terrain,
+      deckOrder,
+      squadSlots,
+      maxFrame,
+      nsScheduling,
+      damage,
+      squadMode,
+      raidId,
+    )
+    return { version: v7.VERSION, code }
+  }
   const code = v6.encode(
     lanes,
     bossId,
@@ -111,7 +146,7 @@ export function encodeShareCode(
   return { version: CURRENT_VERSION, code }
 }
 
-/** 解码 Base64 → 版本号 + 对应版本的 ImportData（支持 v0.0.1–v6.0.0，防御超长/截断/损坏） */
+/** 解码 Base64 → 版本号 + 对应版本的 ImportData（支持 v0.0.1–v7.0.0，防御超长/截断/损坏） */
 export function decodeShareCode(base64: string): { version: string; data: unknown } | null {
   try {
     const bytes = base64ToBytes(base64, MAX_SHARE_CODE_LENGTH, MAX_DECODED_BYTES)
@@ -119,9 +154,16 @@ export function decodeShareCode(base64: string): { version: string; data: unknow
 
     // 1. 检测紧凑二进制格式（魔数 0xAE，不会与 JSON '{' 或管道文本 '0.0.1|' 冲突）
     if (bytes[0] === v6.MAGIC) {
-      if (bytes.length < 2 || bytes[1] !== v6.FORMAT_VERSION) return null
-      const data = v6.decodeBytes(bytes)
-      return data ? { version: v6.VERSION, data } : null
+      if (bytes.length < 2) return null
+      if (bytes[1] === v6.FORMAT_VERSION) {
+        const data = v6.decodeBytes(bytes)
+        return data ? { version: v6.VERSION, data } : null
+      }
+      if (bytes[1] === v7.FORMAT_VERSION) {
+        const data = v7.decodeBytes(bytes)
+        return data ? { version: v7.VERSION, data } : null
+      }
+      return null
     }
 
     // 2. 旧版文本格式（严格 UTF-8 解码）

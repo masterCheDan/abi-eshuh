@@ -5,7 +5,36 @@
 import type { SkillBlock, StudentLane } from '../types/timeline'
 import type { Student } from '../types/student'
 import type { SlotLevels } from '../types/squad'
+import type { CrabPart } from '../domain/oilCrab'
 import { runSimulation, COST_SCALE } from '../engine'
+import { isCrabPart } from './shareCode/v4'
+
+const CRAB_PART_ZH_LABELS: Readonly<Record<CrabPart, string>> = {
+    belly: '蟹腹',
+    left: '左螯',
+    right: '右螯',
+    ship: '损坏的船体',
+    steel: '钢铁蟹螯',
+}
+
+function formatEventTarget(skill: SkillBlock, names: ReadonlyMap<number, string>): string {
+    const rawCrabTarget = (skill as SkillBlock & { crabTarget?: unknown }).crabTarget
+    if (rawCrabTarget !== undefined && !isCrabPart(rawCrabTarget)) {
+        throw new Error(`无效的油桶蟹目标部位：${String(rawCrabTarget)}`)
+    }
+    const crabTarget: CrabPart | undefined = rawCrabTarget
+    const targetIds = skill.targetIds ?? [skill.targetId ?? skill.studentId]
+    const hasBossTarget = targetIds.includes(-1)
+    const targetName = targetIds.map(targetId => {
+        if (targetId === -1) return crabTarget ? `Boss(${CRAB_PART_ZH_LABELS[crabTarget]})` : 'Boss'
+        if (targetId === skill.studentId) return '自身'
+        return names.get(targetId) ?? `ID:${targetId}`
+    }).join(', ')
+    if (crabTarget && !hasBossTarget) {
+        return targetName ? `${targetName} [部位:${CRAB_PART_ZH_LABELS[crabTarget]}]` : `[部位:${CRAB_PART_ZH_LABELS[crabTarget]}]`
+    }
+    return targetName
+}
 
 /* ── 帧 → m:ss.ms ── */
 function formatTime(totalFrames: number): string {
@@ -57,8 +86,7 @@ export function exportNaturalLanguage(lanes: StudentLane[]): string {
     const { events, names } = collectSkillEvents(lanes)
     for (const ev of events) {
         const time = formatTime(ev.frame)
-        const targetIds = ev.skill.targetIds ?? [ev.skill.targetId ?? ev.skill.studentId]
-        const targetName = targetIds.map(targetId => targetId === -1 ? 'Boss' : targetId === ev.skill.studentId ? '自身' : (names.get(targetId) ?? `ID:${targetId}`)).join(', ')
+        const targetName = formatEventTarget(ev.skill, names)
         lines.push(`${time} ${ev.caster.Name} ${ev.skill.name} -> ${targetName}`)
     }
 
@@ -102,8 +130,7 @@ export function exportCostBased(lanes: StudentLane[], _mode: 'normal' | 'total_a
 
     for (const ev of events) {
         const cost = costAt(ev.frame)
-        const targetIds = ev.skill.targetIds ?? [ev.skill.targetId ?? ev.skill.studentId]
-        const targetName = targetIds.map(targetId => targetId === -1 ? 'Boss' : targetId === ev.skill.studentId ? '自身' : (names.get(targetId) ?? `ID:${targetId}`)).join(', ')
+        const targetName = formatEventTarget(ev.skill, names)
         lines.push(`[${(cost / COST_SCALE).toFixed(2)} Cost] ${ev.caster.Name} ${ev.skill.name} -> ${targetName}`)
     }
 

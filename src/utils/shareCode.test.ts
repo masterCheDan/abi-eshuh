@@ -6,12 +6,16 @@ import * as v3 from './shareCode/v3'
 import * as v4 from './shareCode/v4'
 import * as v5 from './shareCode/v5'
 import * as v6 from './shareCode/v6'
+import * as v7 from './shareCode/v7'
 import { bytesToBase64, crc32 } from './shareCode/binary'
 import { decodeShareCode, encodeShareCode, MAX_SHARE_CODE_LENGTH } from './shareCode'
 import { shareScenario } from '../engine/baseline/shareScenario'
 import { defaultDamageConfig, type DamageConfig } from '../domain/damage'
-import type { StudentLane } from '../types/timeline'
+import type { CrabPart } from '../domain/oilCrab'
+import type { SkillBlock, StudentLane } from '../types/timeline'
 import type { SquadSlot } from '../types/squad'
+
+type SkillBlockWithCrabTarget = SkillBlock & { crabTarget?: CrabPart }
 
 const lane = (id: number, slotIndex: number): StudentLane => ({
   slotIndex,
@@ -264,18 +268,20 @@ describe('shareCode codecs (v0.0.1–v6)', () => {
     expect(decodeShareCode('not-valid-base64!!!')).toBeNull()
     expect(decodeShareCode(bytesToBase64(new Uint8Array([0xff, 0xfe, 0xfd])))).toBeNull()
 
-    // 6. Unknown binary version (0xAE + 0x07) is rejected and not misrouted
-    const unknownBinary = new Uint8Array(bytes)
-    unknownBinary[1] = 0x07
-    const crc = crc32(unknownBinary.subarray(0, unknownBinary.length - 4))
-    unknownBinary[unknownBinary.length - 4] = (crc >>> 24) & 0xff
-    unknownBinary[unknownBinary.length - 3] = (crc >>> 16) & 0xff
-    unknownBinary[unknownBinary.length - 2] = (crc >>> 8) & 0xff
-    unknownBinary[unknownBinary.length - 1] = crc & 0xff
-    expect(decodeShareCode(bytesToBase64(unknownBinary))).toBeNull()
+    // 6. Unknown binary version (0xAE + 0x08) and spoofed v6-as-v7 (missing ext section) are rejected
+    for (const versionByte of [0x07, 0x08]) {
+      const unknownBinary = new Uint8Array(bytes)
+      unknownBinary[1] = versionByte
+      const crc = crc32(unknownBinary.subarray(0, unknownBinary.length - 4))
+      unknownBinary[unknownBinary.length - 4] = (crc >>> 24) & 0xff
+      unknownBinary[unknownBinary.length - 3] = (crc >>> 16) & 0xff
+      unknownBinary[unknownBinary.length - 2] = (crc >>> 8) & 0xff
+      unknownBinary[unknownBinary.length - 1] = crc & 0xff
+      expect(decodeShareCode(bytesToBase64(unknownBinary))).toBeNull()
+    }
 
-    // 7. JSON version spoofing ("6.0.0", "0.0.1", "99.0.0") is rejected
-    for (const ver of ['6.0.0', '0.0.1', '99.0.0']) {
+    // 7. JSON version spoofing ("6.0.0", "7.0.0", "0.0.1", "99.0.0") is rejected
+    for (const ver of ['6.0.0', '7.0.0', '0.0.1', '99.0.0']) {
       expect(decodeShareCode(encodeLegacyBase64(JSON.stringify({ ver, form: [1], events: [] })))).toBeNull()
     }
 
@@ -333,5 +339,120 @@ describe('shareCode codecs (v0.0.1–v6)', () => {
     const v6Raid = encodeShareCode(raidLanes, 3, 6, 'HeavyArmor', 1, [0, 1, 2, 3, 4, 5], raidSlots, 5400, raidNs, undefined, 'normal', 3).code
     // Expect >80% size reduction on a 24-event raid timeline
     expect(v6Raid.length).toBeLessThan(v5Raid.length * 0.2)
+  })
+
+  it('v7: stays on v6 when crabTarget is omitted, upgrades to compact v7 when set, and round-trips all CrabPart values', () => {
+    const lanes: StudentLane[] = [lane(10001, 0), lane(10002, 1)]
+    const skills = lanes[0].skills as SkillBlockWithCrabTarget[]
+    skills.push(
+      { eventId: 'e-belly', type: 'ex', name: 'EX', startFrame: 60, studentId: 10001, targetIds: [-1], skillRef: { kind: 'ex' }, triggerSource: 'manual', trigger: { source: 'manual' }, crabTarget: 'belly' },
+      { eventId: 'e-auto', type: 'ex', name: 'EX', startFrame: 120, studentId: 10001, targetIds: [-1], skillRef: { kind: 'ex' }, triggerSource: 'manual', trigger: { source: 'manual' } },
+      { eventId: 'e-left', type: 'ex', name: 'EX', startFrame: 180, studentId: 10001, targetIds: [-1], skillRef: { kind: 'ex' }, triggerSource: 'manual', trigger: { source: 'manual' }, crabTarget: 'left' },
+      { eventId: 'e-right', type: 'ex', name: 'EX', startFrame: 240, studentId: 10001, targetIds: [-1, 10002], skillRef: { kind: 'ex' }, triggerSource: 'manual', trigger: { source: 'manual' }, crabTarget: 'right' },
+      { eventId: 'e-ship', type: 'ns', name: 'NS', startFrame: 300, studentId: 10001, targetIds: [-1], skillRef: { kind: 'public' }, triggerSource: 'manual', trigger: { source: 'manual' }, crabTarget: 'ship' },
+      { eventId: 'e-steel', type: 'ex', name: 'EX', startFrame: 360, studentId: 10001, targetIds: [-1], skillRef: { kind: 'ex' }, triggerSource: 'manual', trigger: { source: 'manual' }, crabTarget: 'steel' },
+    )
+
+    const encoded = encodeShareCode(lanes, 14, 6, 'Unarmed', 0)
+    expect(encoded.version).toBe('7.0.0')
+    const decoded = decodeShareCode(encoded.code)
+    expect(decoded?.version).toBe('7.0.0')
+    const data = decoded?.data as v7.ImportDataV7
+    expect(data.skills.map(s => [s.eventId, s.targetSlots, s.crabTarget])).toEqual([
+      ['e-belly', [-1], 'belly'],
+      ['e-auto', [-1], undefined],
+      ['e-left', [-1], 'left'],
+      ['e-right', [-1, 1], 'right'],
+      ['e-ship', [-1], 'ship'],
+      ['e-steel', [-1], 'steel'],
+    ])
+
+    // Compact overhead: v7 with 5 explicit crabTargets adds only 7 raw bytes over v6
+    const v6BaseBytes = v6.encodeBytes(lanes, 14, 6, 'Unarmed', 0)
+    const v7Bytes = v7.encodeBytes(lanes, 14, 6, 'Unarmed', 0)
+    expect(v7Bytes.length - v6BaseBytes.length).toBeLessThanOrEqual(8)
+
+    // Removing all crabTarget values keeps output on v6.0.0
+    for (const s of skills) delete s.crabTarget
+    const backToV6 = encodeShareCode(lanes, 14, 6, 'Unarmed', 0)
+    expect(backToV6.version).toBe('6.0.0')
+    const decodedV6 = decodeShareCode(backToV6.code)
+    expect(decodedV6?.version).toBe('6.0.0')
+    expect((decodedV6?.data as v6.ImportDataV6).skills.every(s => s.crabTarget === undefined)).toBe(true)
+  })
+
+  it('v7: rejects invalid crabTarget on encode and defends against corrupted/crafted v7 payloads', () => {
+    const withRecrc = (body: Uint8Array): Uint8Array => {
+      const out = new Uint8Array(body.length + 4)
+      out.set(body, 0)
+      const checksum = crc32(body)
+      out[body.length] = (checksum >>> 24) & 0xff
+      out[body.length + 1] = (checksum >>> 16) & 0xff
+      out[body.length + 2] = (checksum >>> 8) & 0xff
+      out[body.length + 3] = checksum & 0xff
+      return out
+    }
+
+    const lanes: StudentLane[] = [lane(10001, 0)]
+    const skills = lanes[0].skills as SkillBlockWithCrabTarget[]
+    skills.push({
+      eventId: 'e-0',
+      type: 'ex',
+      name: 'EX',
+      startFrame: 90,
+      studentId: 10001,
+      targetIds: [-1],
+      skillRef: { kind: 'ex' },
+      triggerSource: 'manual',
+      trigger: { source: 'manual' },
+      crabTarget: 'left',
+    })
+
+    const bytes = v7.encodeBytes(lanes, 14, 6, 'Unarmed', 0)
+
+    // 1. Every single-byte flip is rejected by CRC-32
+    for (let i = 0; i < bytes.length; i++) {
+      const corrupted = new Uint8Array(bytes)
+      corrupted[i] ^= 0x01
+      expect(v7.decodeBytes(corrupted)).toBeNull()
+      expect(decodeShareCode(bytesToBase64(corrupted))).toBeNull()
+    }
+
+    // 2. Every truncated prefix is rejected
+    for (let len = 0; len < bytes.length; len++) {
+      expect(v7.decodeBytes(bytes.subarray(0, len))).toBeNull()
+    }
+
+    // 3. Trailing garbage byte is rejected
+    const v6Body = v6.encodeBytes(lanes, 14, 6, 'Unarmed', 0).subarray(0, -4)
+    const v7Prefix = new Uint8Array(v6Body)
+    v7Prefix[1] = v7.FORMAT_VERSION
+
+    const craft = (extBytes: number[]) => {
+      const body = new Uint8Array(v7Prefix.length + extBytes.length)
+      body.set(v7Prefix, 0)
+      body.set(extBytes, v7Prefix.length)
+      return withRecrc(body)
+    }
+
+    // Unknown extFlags bit (0x02)
+    expect(v7.decodeBytes(craft([0x02]))).toBeNull()
+    // hasCrabTargets=1 with count=0
+    expect(v7.decodeBytes(craft([0x01, 0x00]))).toBeNull()
+    // Invalid partCode (5 and 7)
+    expect(v7.decodeBytes(craft([0x01, 0x01, 0x05]))).toBeNull()
+    expect(v7.decodeBytes(craft([0x01, 0x01, 0x07]))).toBeNull()
+    // Out-of-bounds event index (index 1 when only 1 event exists: 1*8 + 0 = 8)
+    expect(v7.decodeBytes(craft([0x01, 0x01, 0x08]))).toBeNull()
+    // Trailing extra byte after valid ext section
+    expect(v7.decodeBytes(craft([0x01, 0x01, 0x01, 0x00]))).toBeNull()
+
+    // 4. Invalid crabTarget values throw on encode
+    for (const bad of ['head', '', null, 123]) {
+      ;(skills[0] as unknown as Record<string, unknown>).crabTarget = bad
+      expect(() => encodeShareCode(lanes, 14, 6, 'Unarmed', 0)).toThrow()
+      expect(() => v7.encode(lanes, 14, 6, 'Unarmed', 0)).toThrow()
+      expect(() => v6.encode(lanes, 14, 6, 'Unarmed', 0)).toThrow()
+    }
   })
 })

@@ -4,13 +4,13 @@ import type { StudentLane } from '../types/timeline'
 import type { SquadMode, SquadSlot } from '../types/squad'
 import type { BattleEnv, SkillRef } from '../engine/model/types'
 import { resolveSkill } from '../engine/system/SkillResolver'
-import { decode as decodeV4 } from './shareCode/v4'
+import { decode as decodeV4, isCrabPart } from './shareCode/v4'
 import { encodeShareCode } from './shareCode'
 import { rules } from '../domain/rules/GameRules'
 import type { NsSchedulingConfig } from '../engine/model/types'
 import { isDamageConfig, type DamageConfig } from '../domain/damage'
 
-const SUPPORTED_VERSIONS = new Set(['0.0.1', '1.0.0', '2.0.0', '3.0.0', '4.0.0', '5.0.0', '6.0.0'])
+const SUPPORTED_VERSIONS = new Set(['0.0.1', '1.0.0', '2.0.0', '3.0.0', '4.0.0', '5.0.0', '6.0.0', '7.0.0'])
 
 function parseMajorVersion(version: unknown): number | null {
   if (typeof version !== 'string' || !SUPPORTED_VERSIONS.has(version)) return null
@@ -51,6 +51,10 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
     const events = d.skills.map((value, index) => {
       if (!value || typeof value !== 'object') throw new Error('技能事件结构无效')
       const e = value as Record<string, unknown>
+      if (e.crabTarget !== undefined) {
+        if (major < 7) throw new Error('当前分享码版本不支持事件目标部位')
+        if (!isCrabPart(e.crabTarget)) throw new Error('技能事件的目标部位无效')
+      }
       return { ...e, eventId: e.eventId ?? `legacy-${e.casterSlot}-${index}`, skillRef: e.skillRef ?? { kind: 'ex' }, targetSlots: e.targetSlots ?? (e.targetSlot == null ? [] : [e.targetSlot]) }
     })
     const parsed = decodeV4(JSON.stringify({ ver: '4.0.0', form: d.studentIds.map(id => id === -1 ? null : id), events,

@@ -12,6 +12,10 @@ import * as v3 from './shareCode/v3'
 import * as v5 from './shareCode/v5'
 import bossData from '../data/bosses.min.json'
 import type { BossData } from '../types/boss'
+import type { CrabPart } from '../domain/oilCrab'
+import type { SkillBlock } from '../types/timeline'
+
+type SkillBlockWithCrabTarget = SkillBlock & { crabTarget?: CrabPart }
 
 describe('production plan transfer', () => {
   it('replays non-default levels, ranks, environment, duration and summon facts without mutation', () => {
@@ -104,7 +108,8 @@ describe('production plan transfer', () => {
     expect(preparePlanImport({ version: '6.0.0', data: { ...baseV5, squadMode: 'normal' } }, s.battle.students)).toHaveProperty('error')
     expect(preparePlanImport({ version: '6.0.0', data: { ...baseV5, squadMode: 'invalid', raidId: 0 } }, s.battle.students)).toHaveProperty('error')
     expect(preparePlanImport({ version: '6.0.0', data: { ...baseV5, squadMode: 'normal', raidId: -1 } }, s.battle.students)).toHaveProperty('error')
-    expect(preparePlanImport({ version: '7.0.0', data: { ...baseV5, squadMode: 'normal', raidId: 0 } }, s.battle.students)).toHaveProperty('error')
+    expect(preparePlanImport({ version: '7.0.0', data: { ...baseV5, raidId: 0 } }, s.battle.students)).toHaveProperty('error')
+    expect(preparePlanImport({ version: '8.0.0', data: { ...baseV5, squadMode: 'normal', raidId: 0 } }, s.battle.students)).toHaveProperty('error')
   })
   it.each(['student', 'skill'])('rejects unresolved %s without skipping events', kind => {
     const s = shareScenario(), raw = JSON.parse(encode(s.lanes))
@@ -136,5 +141,43 @@ describe('production plan transfer', () => {
     if ('error' in result) throw new Error(result.error)
     expect(result.plan.lanes[1].skills[0].targetSummonIds).toEqual(['legacy-unknown-target'])
     expect(result.plan.lanes[1].skills[0].targetSummonRefs).toHaveLength(1)
+  })
+  it('round-trips per-skill crabTarget via v7, keeps unspecified plans on v6, and rejects invalid crabTarget', () => {
+    const s = shareScenario()
+    // Unspecified crabTarget stays on v6.0.0
+    const exportedV6 = exportPlanSnapshot(s)
+    expect(exportedV6.version).toBe('6.0.0')
+    const importedV6 = preparePlanImport(decodeShareCode(exportedV6.code)!, s.battle.students)
+    if ('error' in importedV6) throw new Error(importedV6.error)
+    expect((importedV6.plan.lanes[0].skills[0] as SkillBlockWithCrabTarget).crabTarget).toBeUndefined()
+
+    // Setting crabTarget on one enemy-targeted skill upgrades to v7.0.0 and preserves both targetId=-1 and crabTarget
+    ;(s.lanes[0].skills[0] as SkillBlockWithCrabTarget).crabTarget = 'steel'
+    s.lanes[0].skills[0].targetIds = [-1]
+    s.lanes[0].skills[0].targetId = -1
+    const exportedV7 = exportPlanSnapshot(s)
+    expect(exportedV7.version).toBe('7.0.0')
+    const decodedV7 = decodeShareCode(exportedV7.code)!
+    expect(decodedV7.version).toBe('7.0.0')
+    const importedV7 = preparePlanImport(decodedV7, s.battle.students)
+    if ('error' in importedV7) throw new Error(importedV7.error)
+    const restoredSkill0 = importedV7.plan.lanes[0].skills[0] as SkillBlockWithCrabTarget
+    const restoredSkill1 = importedV7.plan.lanes[1].skills[0] as SkillBlockWithCrabTarget
+    expect(restoredSkill0.targetIds).toEqual([-1])
+    expect(restoredSkill0.targetId).toBe(-1)
+    expect(restoredSkill0.crabTarget).toBe('steel')
+    expect(restoredSkill1.crabTarget).toBeUndefined()
+
+    // Invalid crabTarget in decoded payload or spoofed into v6 is rejected
+    const badV7 = structuredClone(decodedV7.data) as { skills: Array<Record<string, unknown>> }
+    badV7.skills[0].crabTarget = 'invalid_part'
+    expect(preparePlanImport({ version: '7.0.0', data: badV7 }, s.battle.students)).toHaveProperty('error')
+
+    const spoofedV6 = structuredClone(decodedV7.data) as { skills: Array<Record<string, unknown>> }
+    expect(preparePlanImport({ version: '6.0.0', data: spoofedV6 }, s.battle.students)).toHaveProperty('error')
+
+    // Invalid crabTarget on exportPlanSnapshot throws
+    ;(s.lanes[0].skills[0] as unknown as Record<string, unknown>).crabTarget = 'bad_part'
+    expect(() => exportPlanSnapshot(s)).toThrow()
   })
 })

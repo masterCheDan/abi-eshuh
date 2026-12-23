@@ -12,6 +12,7 @@ import type { Student, SquadType } from '../types/student'
 import type { SquadMode, SquadSlot } from '../types/squad'
 import type { SkillBlock, StudentLane } from '../types/timeline'
 import type { SkillRef } from '../domain/types'
+import type { CrabPart } from '../domain/oilCrab'
 import type { NsSchedulingConfig } from '../engine/model/types'
 import { resolveSkill } from '../engine/system/SkillResolver'
 import { rules } from '../domain/rules/GameRules'
@@ -63,6 +64,7 @@ export interface ParsedNaturalLanguageEvent {
   skillType: 'ex' | 'ns' | 'ss'
   targetIds: number[]
   targetLabels: string[]
+  crabTarget?: CrabPart
 }
 
 export interface NaturalLanguagePlan {
@@ -100,6 +102,76 @@ const DEFAULT_MAX_FRAME = 5400
 
 const BOSS_TOKENS = new Set(['boss', '敌方', '敌人', 'enemy', 'ボス', '首领'])
 const SELF_TOKENS = new Set(['自身', '自己', 'self', '自分'])
+
+const CRAB_PART_LABELS: Readonly<Record<CrabPart, string>> = {
+  belly: '蟹腹',
+  left: '左螯',
+  right: '右螯',
+  ship: '损坏的船体',
+  steel: '钢铁蟹螯',
+}
+
+const CRAB_PART_ALIASES: Readonly<Record<string, CrabPart>> = {
+  belly: 'belly',
+  '蟹腹': 'belly',
+  '腹': 'belly',
+  left: 'left',
+  'left claw': 'left',
+  'l-claw': 'left',
+  '左螯': 'left',
+  '左爪': 'left',
+  '左ハサミ': 'left',
+  right: 'right',
+  'right claw': 'right',
+  'r-claw': 'right',
+  '右螯': 'right',
+  '右爪': 'right',
+  '右ハサミ': 'right',
+  ship: 'ship',
+  hull: 'ship',
+  'damaged hull': 'ship',
+  '损坏的船体': 'ship',
+  '船体': 'ship',
+  '船': 'ship',
+  '破損した船体': 'ship',
+  steel: 'steel',
+  'steel claw': 'steel',
+  '钢铁蟹螯': 'steel',
+  '钢螯': 'steel',
+  '鋼鉄ハサミ': 'steel',
+  '鋼爪': 'steel',
+}
+
+const BOSS_PART_PAREN_RE = /^(?:boss|敌方|敌人|enemy|ボス|首领)\s*\(([^)]*)\)$/i
+const BOSS_PART_SEP_RE = /^(?:boss|敌方|敌人|enemy|ボス|首领)\s*[:：.]\s*(.+)$/i
+const TRAILING_CRAB_PART_TAG_RE = /\s*\[\s*(?:部位|part)\s*[:：]\s*([^\]]*)\s*\]\s*$/i
+
+function parseCrabPartAlias(raw: string): CrabPart | null {
+  const norm = normalizeText(raw)
+  return CRAB_PART_ALIASES[norm] ?? null
+}
+
+function parseBossCrabTargetToken(rawToken: string):
+  | { kind: 'boss_part'; part: CrabPart }
+  | { kind: 'invalid_part' }
+  | { kind: 'none' } {
+  const norm = normalizeText(rawToken)
+  const parenMatch = BOSS_PART_PAREN_RE.exec(norm)
+  if (parenMatch) {
+    const part = parseCrabPartAlias(parenMatch[1]!)
+    return part ? { kind: 'boss_part', part } : { kind: 'invalid_part' }
+  }
+  const sepMatch = BOSS_PART_SEP_RE.exec(norm)
+  if (sepMatch) {
+    const part = parseCrabPartAlias(sepMatch[1]!)
+    return part ? { kind: 'boss_part', part } : { kind: 'invalid_part' }
+  }
+  const standalone = CRAB_PART_ALIASES[norm]
+  if (standalone) {
+    return { kind: 'boss_part', part: standalone }
+  }
+  return { kind: 'none' }
+}
 
 const SECTION_FORMATION_RE = /^\[\s*(?:编队|編隊|編成|formation|squad)\s*\]$/i
 const SECTION_TIMELINE_RE = /^\[\s*(?:轴|軸|技能轴|时间轴|timeline|タイムライン)\s*\]$/i
@@ -525,7 +597,7 @@ function buildPlan(
     if (!resolved) continue
     const ordinal = ordinals.get(lane.slotIndex) ?? 0
     ordinals.set(lane.slotIndex, ordinal + 1)
-    const block: SkillBlock = {
+    const block: SkillBlock & { crabTarget?: CrabPart } = {
       eventId: `nl-${lane.slotIndex}-${ev.frame}-${ordinal}`,
       type: ev.skillType,
       name: ev.skillName,
@@ -533,6 +605,7 @@ function buildPlan(
       studentId: ev.caster.Id,
       targetIds: [...ev.targetIds],
       targetId: ev.targetIds[0] ?? ev.caster.Id,
+      ...(ev.crabTarget !== undefined ? { crabTarget: ev.crabTarget } : {}),
       skillRef: ev.skillRef,
       triggerSource: 'manual',
       trigger: { source: 'manual' },
@@ -884,9 +957,29 @@ export function parseNaturalLanguageImport(
     // 解析目标
     const targetIds: number[] = []
     const targetLabels: string[] = []
+    let crabTarget: CrabPart | undefined
     let targetHasError = false
 
-    if (!targetPart) {
+    let effectiveTargetPart = targetPart
+    const trailingTagMatch = TRAILING_CRAB_PART_TAG_RE.exec(effectiveTargetPart)
+    if (trailingTagMatch) {
+      const parsedTagPart = parseCrabPartAlias(trailingTagMatch[1]!)
+      if (!parsedTagPart) {
+        addIssue({
+          lineNumber,
+          rawLine,
+          severity: 'error',
+          code: 'unknown_target',
+          token: trailingTagMatch[0].trim(),
+          message: `第 ${lineNumber} 行：未识别的目标部位「${trailingTagMatch[0].trim()}」`,
+        })
+        continue
+      }
+      crabTarget = parsedTagPart
+      effectiveTargetPart = effectiveTargetPart.slice(0, trailingTagMatch.index).trim()
+    }
+
+    if (!effectiveTargetPart) {
       const policy = rules.targeting.policy(resolvedSkill.effects)
       if (policy === 'select-ally' || policy === 'select-any') {
         addIssue({
@@ -902,11 +995,47 @@ export function parseNaturalLanguageImport(
       const fixed = rules.targeting.fixedTargetIds(policy, caster.Id)
       for (const id of fixed) {
         targetIds.push(id)
-        targetLabels.push(id === -1 ? 'Boss' : id === caster.Id ? '自身' : (students.get(id)?.Name ?? `ID:${id}`))
+        if (id === -1 && crabTarget) {
+          targetLabels.push(`Boss(${CRAB_PART_LABELS[crabTarget]})`)
+        } else {
+          targetLabels.push(id === -1 ? 'Boss' : id === caster.Id ? '自身' : (students.get(id)?.Name ?? `ID:${id}`))
+        }
       }
     } else {
-      const targetTokens = targetPart.split(/[,，、/]+/).map(s => s.trim()).filter(Boolean)
+      const targetTokens = effectiveTargetPart.split(/[,，、/]+/).map(s => s.trim()).filter(Boolean)
       for (const token of targetTokens) {
+        const crabToken = parseBossCrabTargetToken(token)
+        if (crabToken.kind === 'invalid_part') {
+          addIssue({
+            lineNumber,
+            rawLine,
+            severity: 'error',
+            code: 'unknown_target',
+            token,
+            message: `第 ${lineNumber} 行：未识别的目标部位「${token}」`,
+          })
+          targetHasError = true
+          continue
+        }
+        if (crabToken.kind === 'boss_part') {
+          if (crabTarget !== undefined && crabTarget !== crabToken.part) {
+            addIssue({
+              lineNumber,
+              rawLine,
+              severity: 'error',
+              code: 'unknown_target',
+              token,
+              message: `第 ${lineNumber} 行：同一技能不能同时指定多个不同的油桶蟹部位`,
+            })
+            targetHasError = true
+            continue
+          }
+          crabTarget = crabToken.part
+          targetIds.push(-1)
+          targetLabels.push(`Boss(${CRAB_PART_LABELS[crabToken.part]})`)
+          continue
+        }
+
         const norm = normalizeText(token)
         if (BOSS_TOKENS.has(norm)) {
           targetIds.push(-1)
@@ -1009,6 +1138,7 @@ export function parseNaturalLanguageImport(
       skillType: resolvedSkill.action.toLowerCase() as 'ex' | 'ns' | 'ss',
       targetIds,
       targetLabels,
+      ...(crabTarget !== undefined ? { crabTarget } : {}),
     })
   }
 

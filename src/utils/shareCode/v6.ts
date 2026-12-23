@@ -16,7 +16,8 @@ import {
 } from '../../domain/damage'
 import type { StudentLane } from '../../types/timeline'
 import type { SquadMode, SquadSlot } from '../../types/squad'
-import type { ImportEventV4, SummonRefV4 } from './v4'
+import type { CrabPart } from '../../domain/oilCrab'
+import { isCrabPart, type ImportEventV4, type SummonRefV4 } from './v4'
 import type { ImportDataV5 } from './v5'
 import {
   ByteReader,
@@ -353,8 +354,9 @@ function readDamageConfig(r: ByteReader): DamageConfig | null {
   return isDamageConfig(config) ? config : null
 }
 
-/** 编码为紧凑二进制 Uint8Array（含魔数、版本、负载与尾部 CRC-32）。 */
-export function encodeBytes(
+/** 将 v6 负载（不含魔数/版本与尾部 CRC-32）写入 ByteWriter，并返回排序后的事件列表（供 v6/v7 共用）。 */
+export function writeV6Payload(
+  w: ByteWriter,
   lanes: StudentLane[],
   bossId = 0,
   difficulty = 5,
@@ -367,7 +369,7 @@ export function encodeBytes(
   damage?: DamageConfig,
   squadMode?: SquadMode,
   raidId?: number,
-): Uint8Array {
+): ImportEventV4[] {
   const { sorted, denseByRaw, denseByStudent } = slotMap(lanes)
   const resolvedMode = inferSquadMode(sorted, squadSlots, squadMode)
   const resolvedRaidId = raidId ?? bossId
@@ -432,6 +434,11 @@ export function encodeBytes(
         if (ref) targetSummonRefs.push(ref)
         else targetSummonIds.push(id)
       }
+      const rawCrabTarget = (skill as StudentLane['skills'][number] & { crabTarget?: unknown }).crabTarget
+      if (rawCrabTarget !== undefined && !isCrabPart(rawCrabTarget)) {
+        throw new Error(`Invalid crabTarget: ${String(rawCrabTarget)}`)
+      }
+      const crabTarget: CrabPart | undefined = rawCrabTarget
       return {
         eventId: eventIdOf(skill, casterSlot, ordinal),
         frame: skill.startFrame,
@@ -450,6 +457,7 @@ export function encodeBytes(
         ...(skill.skillCost != null ? { skillCost: skill.skillCost } : {}),
         ...(skill.skillDuration != null ? { skillDuration: skill.skillDuration } : {}),
         ...(skill.overrideOffset != null ? { overrideOffset: skill.overrideOffset } : {}),
+        ...(crabTarget !== undefined ? { crabTarget } : {}),
       }
     })
   }).sort((a, b) => a.frame - b.frame || a.casterSlot - b.casterSlot)
@@ -465,12 +473,6 @@ export function encodeBytes(
   const hasCustomMaxFrame = maxFrame !== DEFAULT_MAX_FRAME
   const hasDamage = damage !== undefined
   const hasDistinctBossId = bossId !== resolvedRaidId
-
-  const w = new ByteWriter()
-
-  // 1. Magic & Format Version
-  w.writeByte(MAGIC)
-  w.writeByte(FORMAT_VERSION)
 
   // 2. Header Flags
   let headerFlags = 0
@@ -691,6 +693,43 @@ export function encodeBytes(
     writeDamageConfig(w, damage)
   }
 
+  return events
+}
+
+/** 编码为紧凑二进制 Uint8Array（含魔数、版本、负载与尾部 CRC-32）。 */
+export function encodeBytes(
+  lanes: StudentLane[],
+  bossId = 0,
+  difficulty = 5,
+  armorType = 'LightArmor',
+  terrain = 0,
+  deckOrder?: number[],
+  squadSlots?: SquadSlot[],
+  maxFrame = DEFAULT_MAX_FRAME,
+  nsScheduling?: NsSchedulingConfig,
+  damage?: DamageConfig,
+  squadMode?: SquadMode,
+  raidId?: number,
+): Uint8Array {
+  const w = new ByteWriter()
+  w.writeByte(MAGIC)
+  w.writeByte(FORMAT_VERSION)
+  writeV6Payload(
+    w,
+    lanes,
+    bossId,
+    difficulty,
+    armorType,
+    terrain,
+    deckOrder,
+    squadSlots,
+    maxFrame,
+    nsScheduling,
+    damage,
+    squadMode,
+    raidId,
+  )
+
   // 8. Append CRC-32 checksum
   const body = w.toUint8Array()
   const checksum = crc32(body)
@@ -707,23 +746,9 @@ export function encodeBytes(
   return full
 }
 
-/** 解码紧凑二进制 Uint8Array → ImportDataV6（任何损坏、截断、超长或语义非法均返回 null）。 */
-export function decodeBytes(bytes: Uint8Array): ImportDataV6 | null {
+/** 从 ByteReader 读取 v6 负载（不校验 EOF，供 v6/v7 共用）。 */
+export function readV6Payload(r: ByteReader): ImportDataV6 | null {
   try {
-    if (!(bytes instanceof Uint8Array)) return null
-    if (bytes.length < MIN_V6_BYTES || bytes.length > MAX_V6_BYTES) return null
-    if (bytes[0] !== MAGIC || bytes[1] !== FORMAT_VERSION) return null
-
-    // Verify CRC-32 integrity before parsing payload
-    const payloadEnd = bytes.length - 4
-    const expectedCrc = (
-      ((bytes[payloadEnd] << 24) | (bytes[payloadEnd + 1] << 16) | (bytes[payloadEnd + 2] << 8) | bytes[payloadEnd + 3]) >>> 0
-    )
-    const actualCrc = crc32(bytes.subarray(0, payloadEnd))
-    if (expectedCrc !== actualCrc) return null
-
-    const r = new ByteReader(bytes, 2, payloadEnd)
-
     // 2. Header Flags
     const headerFlags = r.readByte()
     const squadMode: SquadMode = (headerFlags & (1 << 0)) !== 0 ? 'total_assault' : 'normal'
@@ -1035,9 +1060,6 @@ export function decodeBytes(bytes: Uint8Array): ImportDataV6 | null {
       damage = parsedDamage
     }
 
-    // 8. Ensure no trailing garbage bytes
-    r.assertEof()
-
     return {
       squadMode,
       raidId,
@@ -1052,6 +1074,33 @@ export function decodeBytes(bytes: Uint8Array): ImportDataV6 | null {
       nsScheduling,
       ...(damage ? { damage } : {}),
     }
+  } catch {
+    return null
+  }
+}
+
+/** 解码紧凑二进制 Uint8Array → ImportDataV6（任何损坏、截断、超长或语义非法均返回 null）。 */
+export function decodeBytes(bytes: Uint8Array): ImportDataV6 | null {
+  try {
+    if (!(bytes instanceof Uint8Array)) return null
+    if (bytes.length < MIN_V6_BYTES || bytes.length > MAX_V6_BYTES) return null
+    if (bytes[0] !== MAGIC || bytes[1] !== FORMAT_VERSION) return null
+
+    // Verify CRC-32 integrity before parsing payload
+    const payloadEnd = bytes.length - 4
+    const expectedCrc = (
+      ((bytes[payloadEnd] << 24) | (bytes[payloadEnd + 1] << 16) | (bytes[payloadEnd + 2] << 8) | bytes[payloadEnd + 3]) >>> 0
+    )
+    const actualCrc = crc32(bytes.subarray(0, payloadEnd))
+    if (expectedCrc !== actualCrc) return null
+
+    const r = new ByteReader(bytes, 2, payloadEnd)
+    const data = readV6Payload(r)
+    if (!data) return null
+
+    // 8. Ensure no trailing garbage bytes
+    r.assertEof()
+    return data
   } catch {
     return null
   }
