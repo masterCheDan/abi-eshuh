@@ -46,7 +46,7 @@ export interface PendingEffect {
   valueRow: number
   isTick?: boolean
   damageTimingUnverified?: boolean
-  /** 油桶蟹动作类别（EX/NS/AA）及 DoT 跳数锁定的受击部位。 */
+  /** 油桶蟹动作类别（EX/NS/AA）及显式指定/DoT 跳数锁定的受击部位。 */
   crabAction?: CrabAction
   crabPart?: CrabPart
 }

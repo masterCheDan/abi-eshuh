@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { defaultDamageConfig, defaultDamageStats } from '../../domain/damage'
 import type { DamageEstimate } from '../../domain/damage'
-import { OIL_CRAB_BOSS_ID, type CrabConfig } from '../../domain/oilCrab'
+import { OIL_CRAB_BOSS_ID, type CrabConfig, type CrabPart } from '../../domain/oilCrab'
 import type { Student } from '../../types/student'
 import { baselineBattle, baselineEx, baselineLanes, baselineSlots, baselineStudent } from '../baseline/fixtures'
 import { runSimulation } from '../bridge'
@@ -517,5 +517,369 @@ describe('Oil Crab (bossId=14) engine integration', () => {
       (e.crabPart === 'belly' && e.issuerId === mystic.Id)
       || (e.crabPart === 'ship' && e.issuerId === explosion.Id),
     )).toBe(true)
+  })
+
+  it('targets different Oil Crab parts on consecutive EX casts via bridge (including targetId=-1) and falls back to automatic rules when omitted', () => {
+    const explosion = makeAttacker(901101, 'Explosion')
+    const students = new Map([[explosion.Id, explosion]])
+    const lanes = baselineLanes([explosion])
+    const slotLevels = baselineSlots(lanes)
+    lanes[0].skills.push(
+      { eventId: 'ex-ship', type: 'ex', name: 'EX', startFrame: 20, studentId: explosion.Id, targetId: -1, crabTarget: 'ship', triggerSource: 'manual', skillRef: { kind: 'ex' } },
+      { eventId: 'ex-left', type: 'ex', name: 'EX', startFrame: 100, studentId: explosion.Id, targetIds: [-1], crabTarget: 'left', triggerSource: 'manual', skillRef: { kind: 'ex' } },
+      { eventId: 'ex-auto', type: 'ex', name: 'EX', startFrame: 180, studentId: explosion.Id, targetIds: [-1], triggerSource: 'manual', skillRef: { kind: 'ex' } },
+    )
+    const oilCrab: CrabConfig = {
+      windows: [{ kind: 'left', start: 0, end: 300 }],
+      targets: [{ frame: 0, part: 'belly', action: 'all' }],
+    }
+
+    const result = runSimulation({
+      lanes,
+      students,
+      slotLevels,
+      bossId: OIL_CRAB_BOSS_ID,
+      difficulty: 6,
+      armorType: 'HeavyArmor',
+      terrain: 0,
+      maxFrame: 240,
+      damage: makeDamageConfig([explosion]),
+      oilCrab,
+    })
+
+    expect(result.errors).toEqual([])
+    expect(result.effectLedger.map(e => [e.frame, e.crabPart])).toEqual([
+      [40, 'ship'],
+      [120, 'left'],
+      [200, 'belly'],
+    ])
+
+    const shipDmg = supported(result.effectLedger[0].damage)
+    expect(shipDmg.factors.armorMultiplier).toBe(2)
+    expect(shipDmg.factors.defense).toBe(1200)
+    expect(shipDmg.factors.damageMultiplier).toBeCloseTo(0.35 * 0.2 * 2, 6)
+
+    const leftDmg = supported(result.effectLedger[1].damage)
+    expect(leftDmg.factors.armorMultiplier).toBe(0.5)
+    expect(leftDmg.factors.defense).toBe(1200)
+    expect(leftDmg.factors.damageMultiplier).toBeCloseTo(0.35, 6)
+
+    const bellyDmg = supported(result.effectLedger[2].damage)
+    expect(bellyDmg.factors.armorMultiplier).toBe(0.5)
+    expect(bellyDmg.factors.defense).toBe(1200)
+    expect(bellyDmg.factors.damageMultiplier).toBeCloseTo(0.25, 6)
+  })
+
+  it('keeps per-event crabTarget isolated without polluting global target rules, subsequent skills, or normal attacks', () => {
+    const mystic = makeAttacker(901111, 'Mystic')
+    const students = new Map([[mystic.Id, mystic]])
+    const oilCrab: CrabConfig = {
+      windows: [{ kind: 'left', start: 0, end: 300 }],
+      targets: [
+        { frame: 0, part: 'belly', action: 'all' },
+        { frame: 150, part: 'ship', action: 'all' },
+      ],
+    }
+
+    const result = new SimulationEngine().simulateInput({
+      env: makeEnv(makeDamageConfig([mystic]), oilCrab, { maxFrame: 220 }),
+      formation: { mode: 'normal', slots: [mystic.Id] },
+      students,
+      intents: [
+        { id: 'ex-left', frame: 50, type: 'EX_CAST', issuerId: mystic.Id, targetIds: [-1], crabTarget: 'left', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+        { id: 'ns-auto', frame: 90, type: 'NS_TRIGGER', issuerId: mystic.Id, targetIds: [-1], priority: 2, skillRef: { kind: 'public' }, triggerSource: 'manual', trigger: { source: 'manual', reasons: ['interval'] } },
+        { id: 'ex-auto', frame: 160, type: 'EX_CAST', issuerId: mystic.Id, targetIds: [-1], priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+      ],
+    })
+
+    expect(result.errors).toEqual([])
+    expect(result.effectLedger.map(e => [e.frame, e.skillRef.kind, e.crabPart])).toEqual([
+      [70, 'ex', 'left'],
+      [100, 'public', 'belly'],
+      [180, 'ex', 'ship'],
+    ])
+
+    const aaBefore = result.normalAttackLedger?.filter(e => e.frame < 150) ?? []
+    const aaAfter = result.normalAttackLedger?.filter(e => e.frame >= 150) ?? []
+    expect(aaBefore.length).toBeGreaterThan(0)
+    expect(aaAfter.length).toBeGreaterThan(0)
+    expect(aaBefore.every(e => e.crabPart === 'belly')).toBe(true)
+    expect(aaAfter.every(e => e.crabPart === 'ship')).toBe(true)
+    expect(oilCrab.targets).toEqual([
+      { frame: 0, part: 'belly', action: 'all' },
+      { frame: 150, part: 'ship', action: 'all' },
+    ])
+  })
+
+  it('judges TargetProp and armor_attack SS by explicit part armor while keeping allies and non-14 bosses unaffected', () => {
+    // 1. TargetProp ArmorType condition uses explicit crabTarget armor.
+    const propCaster = makeAttacker(901121, 'Explosion')
+    propCaster.Skills.E.Effects = [
+      {
+        Type: 'Damage',
+        Target: 'Enemy',
+        Scale: [10000],
+        Hits: [10000],
+        CriticalCheck: 'Never',
+        ApplyFrame: 0,
+        Condition: { Type: 'TargetProp', Parameter: 'ArmorType', Value: 'LightArmor' },
+      },
+    ]
+    const bellyOnly: CrabConfig = { targets: [{ frame: 0, part: 'belly', action: 'all' }] }
+    const propAuto = new SimulationEngine().simulateInput({
+      env: makeEnv(makeDamageConfig([propCaster]), bellyOnly, { maxFrame: 80 }),
+      formation: { mode: 'normal', slots: [propCaster.Id] },
+      students: new Map([[propCaster.Id, propCaster]]),
+      intents: [{ id: 'auto', frame: 10, type: 'EX_CAST', issuerId: propCaster.Id, targetIds: [-1], priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' }],
+    })
+    expect(propAuto.errors).toEqual([expect.objectContaining({ type: 'INVALID_CONDITION' })])
+
+    const propShip = new SimulationEngine().simulateInput({
+      env: makeEnv(makeDamageConfig([propCaster]), bellyOnly, { maxFrame: 80 }),
+      formation: { mode: 'normal', slots: [propCaster.Id] },
+      students: new Map([[propCaster.Id, propCaster]]),
+      intents: [{ id: 'ship', frame: 10, type: 'EX_CAST', issuerId: propCaster.Id, targetIds: [-1], crabTarget: 'ship', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' }],
+    })
+    expect(propShip.errors).toEqual([])
+    expect(propShip.effectLedger[0].crabPart).toBe('ship')
+    expect(supported(propShip.effectLedger[0].damage).factors.armorMultiplier).toBe(2)
+
+    // 2. 10061 armor_attack SS checks explicit part armor (Unarmed on belly, LightArmor on ship).
+    const armorUnit = makeAttacker(10061, 'Mystic')
+    armorUnit.Skills.EP.Effects = [
+      { Type: 'Damage', Target: 'Enemy', Scale: [5000], Hits: [10000], CriticalCheck: 'Never', ApplyFrame: 0 },
+    ]
+    const ssRes = new SimulationEngine().simulateInput({
+      env: makeEnv(makeDamageConfig([armorUnit]), { targets: [{ frame: 0, part: 'ship', action: 'all' }] }, { maxFrame: 160 }),
+      formation: { mode: 'normal', slots: [armorUnit.Id] },
+      students: new Map([[armorUnit.Id, armorUnit]]),
+      intents: [
+        { id: 'ex-belly', frame: 10, type: 'EX_CAST', issuerId: armorUnit.Id, targetIds: [-1], crabTarget: 'belly', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+        { id: 'ex-ship', frame: 100, type: 'EX_CAST', issuerId: armorUnit.Id, targetIds: [-1], crabTarget: 'ship', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+      ],
+    })
+    expect(ssRes.errors).toEqual([])
+    const ssHits = ssRes.effectLedger.filter(e => e.skillRef.kind === 'extra_passive')
+    expect(ssHits).toHaveLength(1)
+    expect(ssHits[0]).toMatchObject({ frame: 30, crabPart: 'belly' })
+
+    // 3. Teammate-only skills remain unaffected in Oil Crab.
+    const buffer = makeAttacker(901122, 'Mystic')
+    buffer.Skills.E.Effects = [
+      { Type: 'Buff', Target: 'Ally', Stat: 'AttackPower_Coefficient', Value: [[5000]], Duration: 10000, ApplyFrame: 0, Channel: 1 },
+    ]
+    const ally = makeAttacker(901123, 'Mystic')
+    const allyRes = new SimulationEngine().simulateInput({
+      env: makeEnv(makeDamageConfig([buffer, ally]), { transitionStart: 0, p2Frame: 200 }, { maxFrame: 60 }),
+      formation: { mode: 'normal', slots: [buffer.Id, ally.Id] },
+      students: new Map([[buffer.Id, buffer], [ally.Id, ally]]),
+      intents: [
+        { id: 'buff-ally', frame: 10, type: 'EX_CAST', issuerId: buffer.Id, targetIds: [ally.Id], crabTarget: 'steel', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+      ],
+    })
+    expect(allyRes.errors).toEqual([])
+    expect(allyRes.effectAudit).toContainEqual(expect.objectContaining({
+      frame: 10,
+      issuerId: buffer.Id,
+      targetIds: [ally.Id],
+      effectType: 'Buff',
+      action: 'applied',
+    }))
+
+    // 4. Non-14 boss ignores crabTarget completely.
+    const otherCaster = makeAttacker(901124, 'Mystic')
+    const otherDamage = makeDamageConfig([otherCaster])
+    otherDamage.enemy.defense = 1000
+    const otherEnv: BattleEnv = { bossId: 1, difficulty: 6, armorType: 'LightArmor', terrain: 0, maxFrame: 100, damage: otherDamage }
+    const withoutTarget = new SimulationEngine().simulateInput({
+      env: otherEnv,
+      formation: { mode: 'normal', slots: [otherCaster.Id] },
+      students: new Map([[otherCaster.Id, otherCaster]]),
+      intents: [{ id: 'ex-1', frame: 10, type: 'EX_CAST', issuerId: otherCaster.Id, targetIds: [-1], priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' }],
+    })
+    const withTarget = new SimulationEngine().simulateInput({
+      env: otherEnv,
+      formation: { mode: 'normal', slots: [otherCaster.Id] },
+      students: new Map([[otherCaster.Id, otherCaster]]),
+      intents: [{ id: 'ex-1', frame: 10, type: 'EX_CAST', issuerId: otherCaster.Id, targetIds: [-1], crabTarget: 'steel', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' }],
+    })
+    expect(withTarget).toEqual(withoutTarget)
+    expect(withTarget.effectLedger[0].crabPart).toBeUndefined()
+  })
+
+  it('rejects invalid crabTarget part names and unsupported windows/phases/actions atomically without fallback', () => {
+    const caster = makeAttacker(901131, 'Mystic')
+    const oilCrab: CrabConfig = {
+      transitionStart: 120,
+      p2Frame: 200,
+      broken: { ship: 80 },
+      windows: [
+        { kind: 'left', start: 20, end: 50 },
+        { kind: 'steel', start: 220, end: 260 },
+      ],
+    }
+    const cases: Array<{ label: string; intent: Intent; expectedToken: string }> = [
+      {
+        label: 'unknown part',
+        intent: { id: 'bad-part', frame: 30, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'head' as CrabPart, priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+        expectedToken: 'head',
+      },
+      {
+        label: 'steel in P1',
+        intent: { id: 'p1-steel', frame: 30, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'steel', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+        expectedToken: 'steel_unavailable_in_p1',
+      },
+      {
+        label: 'left outside window',
+        intent: { id: 'p1-left-closed', frame: 60, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'left', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+        expectedToken: 'window_closed',
+      },
+      {
+        label: 'broken ship',
+        intent: { id: 'p1-ship-broken', frame: 90, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'ship', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+        expectedToken: 'part_broken',
+      },
+      {
+        label: 'NS on EX-only left claw',
+        intent: { id: 'p1-ns-left', frame: 30, type: 'NS_TRIGGER', issuerId: caster.Id, targetIds: [-1], crabTarget: 'left', priority: 2, skillRef: { kind: 'public' }, triggerSource: 'manual', trigger: { source: 'manual', reasons: ['interval'] } },
+        expectedToken: 'ex_only',
+      },
+      {
+        label: 'transition period',
+        intent: { id: 'transition-belly', frame: 150, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'belly', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+        expectedToken: 'transition',
+      },
+      {
+        label: 'P1 part in P2',
+        intent: { id: 'p2-ship', frame: 230, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'ship', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+        expectedToken: 'part_unavailable_in_p2',
+      },
+      {
+        label: 'steel outside window in P2',
+        intent: { id: 'p2-steel-closed', frame: 270, type: 'EX_CAST', issuerId: caster.Id, targetIds: [-1], crabTarget: 'steel', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+        expectedToken: 'window_closed',
+      },
+    ]
+
+    for (const c of cases) {
+      const res = new SimulationEngine().simulateInput({
+        env: makeEnv(makeDamageConfig([caster]), oilCrab, { maxFrame: 300 }),
+        formation: { mode: 'normal', slots: [caster.Id] },
+        students: new Map([[caster.Id, caster]]),
+        intents: [c.intent],
+      })
+      expect(res.errors, c.label).toHaveLength(1)
+      expect(res.errors[0].type, c.label).toBe('INVALID_TARGET')
+      expect(res.errors[0].message, c.label).toContain(c.expectedToken)
+      expect(res.actionLogs, c.label).toHaveLength(0)
+      expect(res.effectLedger, c.label).toHaveLength(0)
+    }
+
+    // Verify cost is not deducted when an explicit crabTarget cast is rejected.
+    const costly = makeAttacker(901132, 'Mystic')
+    costly.Skills.E.Cost = [1, 1, 1, 1, 1]
+    const costCheck = new SimulationEngine().simulateInput({
+      env: makeEnv(makeDamageConfig([costly]), oilCrab, { maxFrame: 520 }),
+      formation: { mode: 'normal', slots: [costly.Id] },
+      students: new Map([[costly.Id, costly]]),
+      intents: [{ id: 'cost-reject', frame: 500, type: 'EX_CAST', issuerId: costly.Id, targetIds: [-1], crabTarget: 'ship', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' }],
+    })
+    expect(costCheck.errors).toEqual([expect.objectContaining({ frame: 500, type: 'INVALID_TARGET' })])
+    expect(costCheck.costHistory[500]).toBe(501 * 700)
+  })
+
+  it('moves explicit crabTarget along with a skill event and re-validates at the new frame', () => {
+    const caster = makeAttacker(901141, 'Mystic')
+    const students = new Map([[caster.Id, caster]])
+    const oilCrab: CrabConfig = {
+      p2Frame: 200,
+      windows: [{ kind: 'left', start: 40, end: 120 }],
+      targets: [{ frame: 0, part: 'belly', action: 'all' }],
+    }
+    const runAt = (startFrame: number) => {
+      const lanes = baselineLanes([caster])
+      lanes[0].skills.push({
+        eventId: 'move-ex',
+        type: 'ex',
+        name: 'EX',
+        startFrame,
+        studentId: caster.Id,
+        targetId: -1,
+        crabTarget: 'left',
+        triggerSource: 'manual',
+        skillRef: { kind: 'ex' },
+      })
+      return runSimulation({
+        lanes,
+        students,
+        slotLevels: baselineSlots(lanes),
+        bossId: OIL_CRAB_BOSS_ID,
+        difficulty: 6,
+        armorType: 'HeavyArmor',
+        terrain: 0,
+        maxFrame: 260,
+        damage: makeDamageConfig([caster]),
+        oilCrab,
+      })
+    }
+
+    const at50 = runAt(50)
+    expect(at50.errors).toEqual([])
+    expect(at50.effectLedger).toHaveLength(1)
+    expect(at50.effectLedger[0]).toMatchObject({ frame: 70, crabPart: 'left' })
+    expect(supported(at50.effectLedger[0].damage).factors.damageMultiplier).toBeCloseTo(0.35, 6)
+
+    const at80 = runAt(80)
+    expect(at80.errors).toEqual([])
+    expect(at80.effectLedger).toHaveLength(1)
+    expect(at80.effectLedger[0]).toMatchObject({ frame: 100, crabPart: 'left' })
+    expect(supported(at80.effectLedger[0].damage).factors.damageMultiplier).toBeCloseTo(0.35, 6)
+
+    const at140 = runAt(140)
+    expect(at140.errors).toEqual([expect.objectContaining({ frame: 140, type: 'INVALID_TARGET' })])
+    expect(at140.errors[0].message).toContain('window_closed')
+    expect(at140.effectLedger).toHaveLength(0)
+
+    const at220 = runAt(220)
+    expect(at220.errors).toEqual([expect.objectContaining({ frame: 220, type: 'INVALID_TARGET' })])
+    expect(at220.errors[0].message).toContain('part_unavailable_in_p2')
+    expect(at220.effectLedger).toHaveLength(0)
+  })
+
+  it('locks DoT ticks to explicit crabTarget across global target switches and blocks ticks after window closes', () => {
+    const dotCaster = makeAttacker(901151, 'Explosion')
+    dotCaster.Skills.E.Effects = [
+      { Type: 'DamageDebuff', Target: 'Enemy', Scale: [10000], Hits: [10000], ApplyFrame: 0, Duration: 5000, Period: 1000, Icon: 'Burn' },
+    ]
+    const oilCrab: CrabConfig = {
+      p2Frame: 250,
+      windows: [{ kind: 'left', start: 0, end: 120 }],
+      targets: [
+        { frame: 0, part: 'belly', action: 'all' },
+        { frame: 40, part: 'ship', action: 'all' },
+      ],
+    }
+
+    const result = new SimulationEngine().simulateInput({
+      env: makeEnv(makeDamageConfig([dotCaster]), oilCrab, { maxFrame: 200 }),
+      formation: { mode: 'normal', slots: [dotCaster.Id] },
+      students: new Map([[dotCaster.Id, dotCaster]]),
+      intents: [
+        { id: 'dot-left', frame: 20, type: 'EX_CAST', issuerId: dotCaster.Id, targetIds: [-1], crabTarget: 'left', priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
+      ],
+    })
+
+    expect(result.errors).toEqual([])
+    const ticks = result.effectLedger.filter(e => e.effectType === 'DamageDebuff')
+    expect(ticks.map(t => t.frame)).toEqual([20, 50, 80, 110, 140, 170])
+    expect(ticks.every(t => t.crabPart === 'left')).toBe(true)
+
+    const openTicks = ticks.filter(t => t.frame < 120)
+    expect(openTicks).toHaveLength(4)
+    expect(openTicks.every(t => supported(t.damage).factors.armorMultiplier === 0.5 && supported(t.damage).factors.defense === 1200)).toBe(true)
+
+    const closedTicks = ticks.filter(t => t.frame >= 120)
+    expect(closedTicks).toHaveLength(2)
+    expect(closedTicks.every(t => t.damage?.status === 'unsupported' && t.damage.reasons[0] === 'window_closed')).toBe(true)
   })
 })

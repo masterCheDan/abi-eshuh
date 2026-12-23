@@ -3,10 +3,11 @@
  * 运行时状态（active / summons）通过只读访问器注入，不持有可变状态。
  */
 import type { Student } from '../../types/student'
+import type { CrabPart } from '../../domain/oilCrab'
 import type { BattleEnv, Formation, Intent, SkillRef, StudentRuntimeState } from '../model/types'
 import type { EffectTargetId } from './effectRuntime'
 import { rules } from '../../domain/rules/GameRules'
-import { crabActionForSkill, isOilCrabEnv, resolveOilCrabState } from './oilCrabRuntime'
+import { crabActionForSkill, formatCrabBlockedError, isOilCrabEnv, isValidCrabPart, resolveOilCrabState } from './oilCrabRuntime'
 import type { ResolvedSkill } from './SkillResolver'
 
 export interface ValidatorState {
@@ -62,6 +63,25 @@ export class SkillValidator {
     }
     const caster = [...runtimes.values()].find(r => r.studentId === intent.issuerId)
     if (!caster) return 'caster is not in formation'
+    const targetsEnemy = selectedTargets.includes(-1)
+      || skill.effects.some(effect => rules.targeting.normalizedTargets(effect).includes('Enemy'))
+    let explicitCrabTarget: CrabPart | undefined
+    if (intent.crabTarget !== undefined && isOilCrabEnv(this.env) && targetsEnemy) {
+      if (!isValidCrabPart(intent.crabTarget)) {
+        return `invalid crab target: 未知部位 "${String(intent.crabTarget)}"`
+      }
+      const crab = resolveOilCrabState(
+        this.env,
+        intent.frame,
+        crabActionForSkill(skill.ref),
+        intent.issuerId,
+        intent.crabTarget,
+      )
+      if (crab.blocked) {
+        return formatCrabBlockedError(intent.crabTarget, crab.blocked)
+      }
+      explicitCrabTarget = intent.crabTarget
+    }
     // friend-marker 机制（伊吹泳装等）：本人首放必须选定 1-2 名指定编队类型的目标；
     // 莉音复制他人卡牌时该卡并非由机制所有者本人施放，不做首放约束。
     const mechanic = rules.mechanics.cardMechanic(intent.issuerId)
@@ -91,7 +111,7 @@ export class SkillValidator {
     let firstSkillLevelFailure: string | null = null
     for (const effect of skill.effects) {
       if (!effect.Condition) continue
-      const failure = this.validateCondition(effect.Condition, caster, selectedTargets, skill, active, intent.frame + (effect.ApplyFrame ?? 0))
+      const failure = this.validateCondition(effect.Condition, caster, selectedTargets, skill, active, intent.frame + (effect.ApplyFrame ?? 0), explicitCrabTarget)
       if ((effect.Condition as { Type?: string }).Type === 'SkillLevel') {
         skillLevelCount++
         if (!failure) skillLevelMatched++
@@ -136,6 +156,7 @@ export class SkillValidator {
     skill: ResolvedSkill,
     active: ValidatorState['active'],
     frame: number,
+    crabTarget?: CrabPart,
   ): string | null {
     if (!condition || typeof condition !== 'object') return null
     const c = condition as { Type?: string; Parameter?: string; Operand?: string; Value?: unknown }
@@ -155,7 +176,7 @@ export class SkillValidator {
     if (c.Type === 'TargetProp') {
       const id = targetIds.find((target): target is number => typeof target === 'number' && target !== -1)
       const armorType = id == null && isOilCrabEnv(this.env)
-        ? resolveOilCrabState(this.env, frame, crabActionForSkill(skill.ref), runtime.studentId).armor
+        ? resolveOilCrabState(this.env, frame, crabActionForSkill(skill.ref), runtime.studentId, crabTarget).armor
         : this.env.armorType
       const source = id == null ? { ArmorType: armorType } : this.students.get(id)
       if (!source || !c.Parameter || !(c.Parameter in source)) return null

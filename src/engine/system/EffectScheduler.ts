@@ -93,7 +93,7 @@ export class EffectScheduler {
         // 才能建立可寻址的召唤物实例；其余仍作为普通效果进入审计。
         if (effect.SummonId == null) {
           const targetIds = this.resolveTargets(effect, intent)
-          const pendingEffect: PendingEffect = { actionId, frame: frame + (effect.ApplyFrame ?? 0), issuerId: intent.issuerId, skillRef: skill.ref, effectIndex, effect, targetIds, conditionEndFrame: intent.trigger?.conditionEndFrame, skillLevel: skill.level, valueRow: 0, ...(crabAction ? { crabAction } : {}) }
+          const pendingEffect: PendingEffect = { actionId, frame: frame + (effect.ApplyFrame ?? 0), issuerId: intent.issuerId, skillRef: skill.ref, effectIndex, effect, targetIds, conditionEndFrame: intent.trigger?.conditionEndFrame, skillLevel: skill.level, valueRow: 0, ...(crabAction ? { crabAction } : {}), ...(intent.crabTarget ? { crabPart: intent.crabTarget } : {}) }
           this.diagnoseInterruption(pendingEffect)
           if (pendingEffect.frame <= frame) this.executor.apply(pendingEffect, frame, runtimes)
           else this.pending.push(pendingEffect)
@@ -120,7 +120,7 @@ export class EffectScheduler {
       }
       const targetIds = this.resolveTargets(effect, intent, effectIndex)
       const valueRowByTarget = this.resolveValueRowByTarget(intent.issuerId, skill.ref, effect, targetIds)
-      const pendingEffect: PendingEffect = { actionId, frame: frame + (effect.ApplyFrame ?? 0), issuerId: intent.issuerId, skillRef: skill.ref, effectIndex, effect, targetIds, valueRowByTarget, conditionEndFrame: intent.trigger?.conditionEndFrame, skillLevel: skill.level, valueRow, ...(crabAction ? { crabAction } : {}) }
+      const pendingEffect: PendingEffect = { actionId, frame: frame + (effect.ApplyFrame ?? 0), issuerId: intent.issuerId, skillRef: skill.ref, effectIndex, effect, targetIds, valueRowByTarget, conditionEndFrame: intent.trigger?.conditionEndFrame, skillLevel: skill.level, valueRow, ...(crabAction ? { crabAction } : {}), ...(intent.crabTarget ? { crabPart: intent.crabTarget } : {}) }
       this.diagnoseInterruption(pendingEffect)
       if (pendingEffect.frame <= frame) this.executor.apply(pendingEffect, frame, runtimes)
       else this.pending.push(pendingEffect)

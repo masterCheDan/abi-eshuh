@@ -39,6 +39,7 @@ export class ActionSystem {
     const record = this.start(runtime, skill.action, frame, frame + skill.duration, {
       sourceEventId: intent.id, ownerId, skillRef: skill.ref,
       targetIds: [...intent.targetIds],
+      ...(intent.crabTarget !== undefined ? { crabTarget: intent.crabTarget } : {}),
       isManualOverride: intent.trigger?.source === 'manual',
     })
     return record.recordId

@@ -113,7 +113,7 @@ export function estimateDamage(input: {
         pending.frame,
         pending.crabAction ?? crabActionForSkill(pending.skillRef, input.isNormalAttack),
         student.Id,
-        pending.isTick ? pending.crabPart : undefined,
+        pending.crabPart,
       )
     : undefined)
   if (crab?.blocked) return { status: 'unsupported', reasons: [crab.blocked] }

@@ -36,6 +36,7 @@ export function lanesToIntents(lanes: StudentLane[], slotLevels: ReadonlyArray<S
         type: skillRef.kind === 'ex' || skillRef.kind === 'extra_ex' ? 'EX_CAST' : skillRef.kind === 'extra_passive' || skillRef.kind === 'passive' || skillRef.kind === 'weapon_passive' ? 'SS_TRIGGER' : 'NS_TRIGGER',
         issuerId: skill.studentId,
         targetIds: skill.targetIds ?? [skill.targetId ?? skill.studentId],
+        ...(skill.crabTarget !== undefined ? { crabTarget: skill.crabTarget } : {}),
         targetSummonIds: skill.targetSummonIds,
         targetSummonRefs: skill.targetSummonRefs,
         priority: skillRef.kind === 'ex' || skillRef.kind === 'extra_ex' ? PRIORITY.EX_CAST : skillRef.kind === 'public' || skillRef.kind === 'gear_public' ? PRIORITY.NS_TRIGGER : PRIORITY.SS_TRIGGER,

@@ -356,7 +356,9 @@ export class SimulationEngine {
         errors.push({ frame, issuerId: intent.issuerId, message: 'skill executor is not in formation', type: 'INVALID_TARGET' })
         continue
       }
-      const executionIntent: Intent = { ...intent, issuerId: student.Id, skillRef: ref }
+      const executionIntent: Intent = isOilCrabEnv(this.env)
+        ? { ...intent, issuerId: student.Id, skillRef: ref }
+        : { ...intent, issuerId: student.Id, skillRef: ref, crabTarget: undefined }
       const skill = resolveSkill(student, ref, this.getSkillLevels(executionSlot))
       if (!skill) {
         errors.push({ frame, issuerId: intent.issuerId, message: 'skill reference is not available', type: 'INVALID_CONDITION' })
@@ -395,7 +397,7 @@ export class SimulationEngine {
       }
       if (generatedNs) {
         const active = student.Id === 20060 && state.cards.markerActive(executionSlot)
-        const crabPart = isOilCrabEnv(this.env) ? resolveOilCrabState(this.env, frame, 'NS', student.Id).part : undefined
+        const crabPart = isOilCrabEnv(this.env) ? resolveOilCrabState(this.env, frame, 'NS', student.Id, executionIntent.crabTarget).part : undefined
         skill.effects = state.nsScheduler.onCast(executionSlot, state.runtimes, skill.effects, state.effects.enemyDebuffCount(crabPart), active)
       }
       if (ref.kind === 'ex' && (student.Id === 10130 || student.Id === 10136 || student.Id === 16020)) {

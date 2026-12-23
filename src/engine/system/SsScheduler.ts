@@ -1,4 +1,5 @@
 import { allyExThreshold, ssSchedulingRule, type SsRule } from '../../domain/rules/ssSchedulingRules'
+import type { CrabPart } from '../../domain/oilCrab'
 import type { SkillEffect, Student } from '../../types/student'
 import type { ActionEvent, ActionRecord, BattleEnv, Formation, Intent, StudentRuntimeState } from '../model/types'
 import { resolveSkill, type ResolvedSkill } from './SkillResolver'
@@ -74,11 +75,13 @@ export class SsScheduler {
   }
 
   private apply(c: Channel, frame: number, effects = c.skill.effects, targetIds = [c.id],
-    conditionEndFrame?: number, targetSummonIds?: string[], crabAction?: CrabAction): void {
+    conditionEndFrame?: number, targetSummonIds?: string[], crabAction?: CrabAction, crabTarget?: CrabPart): void {
     if (!effects.length) return
     this.effects.schedule({
       id: `auto-ss-${c.slot}-${this.sequence++}`, frame, type: 'SS_TRIGGER', issuerId: c.id,
-      priority: 2, skillRef: c.skill.ref, targetIds, targetSummonIds, triggerSource: 'automatic',
+      priority: 2, skillRef: c.skill.ref, targetIds, targetSummonIds,
+      ...(crabTarget !== undefined ? { crabTarget } : {}),
+      triggerSource: 'automatic',
       trigger: { source: 'automatic', conditionEndFrame },
     }, { ...c.skill, effects }, frame, this.runtimes, undefined, crabAction)
   }
@@ -191,7 +194,7 @@ export class SsScheduler {
           if (c.rule === 'ex_or_ns') this.apply(c, frame)
           if (c.rule === 'start_ns') this.apply(c, frame, c.skill.effects.map(e =>
             ({ ...e, Duration: nsDurationSeconds[c.skill.level - 1] * 1000 })))
-          if (c.rule === 'third_ns' && ++c.count % 3 === 0) this.apply(c, frame, c.skill.effects, [-1], undefined, undefined, 'NS')
+          if (c.rule === 'third_ns' && ++c.count % 3 === 0) this.apply(c, frame, c.skill.effects, [-1], undefined, undefined, 'NS', action.crabTarget)
           if (c.rule === 'ally_cost' && c.id === 16016) c.count %= 10
         }
         if (end && c.rule === 'after_ns') this.apply(c, frame)
@@ -253,7 +256,7 @@ export class SsScheduler {
       case 'ex_target': {
         if (c.rule === 'third_ex' && ++c.count % 3 !== 0) break
         if (c.id === 10078) {
-          this.apply(c, frame, effects, [-1], undefined, undefined, 'EX')
+          this.apply(c, frame, effects, [-1], undefined, undefined, 'EX', action.crabTarget)
           break
         }
         const targetIds = action.targetIds?.filter(id => id !== c.id && this.formation.slots.includes(id)
@@ -298,32 +301,32 @@ export class SsScheduler {
     }
   }
 
-  private onAttack(c: Channel, frame: number, actionId: string, triggerAction: CrabAction = 'AA'): void {
+  private onAttack(c: Channel, frame: number, actionId: string, triggerAction: CrabAction = 'AA', crabTarget?: CrabPart): void {
     if (c.lastAttackActionId === actionId) return
     c.lastAttackActionId = actionId
-    const crab = isOilCrabEnv(this.env) ? resolveOilCrabState(this.env, frame, triggerAction, c.id) : undefined
+    const crab = isOilCrabEnv(this.env) ? resolveOilCrabState(this.env, frame, triggerAction, c.id, crabTarget) : undefined
     if (crab?.blocked) return
     const effectiveArmor = crab ? crab.armor : this.env.armorType
     const part = crab?.part
     if (c.rule === 'attack' || (c.rule === 'boss_attack' && this.env.bossId > 0)
       || (c.rule === 'armor_attack' && effectiveArmor === (c.id === 10061 ? 'Unarmed' : 'HeavyArmor'))) {
-      this.apply(c, frame, c.skill.effects, [-1], undefined, undefined, triggerAction)
+      this.apply(c, frame, c.skill.effects, [-1], undefined, undefined, triggerAction, crabTarget)
       return
     }
     if (c.rule === 'debuff_attack') {
-      if (this.effects.enemyDebuffCount(part) > 0) this.apply(c, frame, c.skill.effects, [-1], undefined, undefined, triggerAction)
+      if (this.effects.enemyDebuffCount(part) > 0) this.apply(c, frame, c.skill.effects, [-1], undefined, undefined, triggerAction, crabTarget)
       return
     }
     if (c.rule === 'debuff_count_attack') {
       const debuffs = this.effects.enemyDebuffCount(part)
       if (debuffs > 0) {
         const branch = c.skill.effects[Math.min(c.skill.effects.length, debuffs) - 1]
-        if (branch) this.apply(c, frame, [sanitizeFollowUpEffect(branch)], [-1], undefined, undefined, triggerAction)
+        if (branch) this.apply(c, frame, [sanitizeFollowUpEffect(branch)], [-1], undefined, undefined, triggerAction, crabTarget)
       }
       return
     }
     if (c.rule === 'cc_attack') {
-      if (this.effects.enemyControlled(part)) this.apply(c, frame, c.skill.effects, [-1], undefined, undefined, triggerAction)
+      if (this.effects.enemyControlled(part)) this.apply(c, frame, c.skill.effects, [-1], undefined, undefined, triggerAction, crabTarget)
     }
   }
 
@@ -363,9 +366,9 @@ export class SsScheduler {
       if (!c) continue
       if (item.effectType === 'Damage' && item.targetIds.includes(-1)) {
         const triggerAction = crabActionForSkill(item.skillRef)
-        this.onAttack(c, frame, source.recordId, triggerAction)
+        this.onAttack(c, frame, source.recordId, triggerAction, source.crabTarget)
         if (c.rule === 'ex_hit' && item.skillRef.kind === 'ex' && c.until !== frame) {
-          this.apply(c, frame, c.skill.effects, [-1], undefined, undefined, 'EX')
+          this.apply(c, frame, c.skill.effects, [-1], undefined, undefined, 'EX', source.crabTarget)
           c.until = frame
         }
       }

@@ -1,5 +1,6 @@
 import type { Student } from './student'
 import type { SkillRef, TriggerSource, TriggerEvidence } from '../domain/types'
+import type { CrabPart } from '../domain/oilCrab'
 
 /** 时间轴上的一个技能块（仅记录事实，不包含推导数据） */
 export interface SkillBlock {
@@ -15,6 +16,8 @@ export interface SkillBlock {
   targetId?: number
   /** 多目标事实来源。targetId 保留用于旧存档兼容。 */
   targetIds?: number[]
+  /** 油桶蟹（bossId=14）单次技能显式指定的受击部位；省略时沿用自动切换规则。 */
+  crabTarget?: CrabPart
   /** 稳定事件 ID，用于分享码与召唤物目标跨导入复现。 */
   eventId?: string
   /** 可复现的召唤物目标引用（分享码导入时使用）。 */

@@ -35,6 +35,8 @@ export interface Intent {
   issuerId: number
   /** 目标学生 ID 列表；-1 = Boss */
   targetIds: number[]
+  /** 油桶蟹（bossId=14）单次技能显式指定的受击部位；省略时沿用自动切换规则。 */
+  crabTarget?: CrabPart
   /** 已在场召唤物的稳定实例 ID。 */
   targetSummonIds?: string[]
   /** 可跨分享码复现的召唤物逻辑引用。 */
@@ -114,6 +116,8 @@ export interface ActionRecord {
   sourceEventId?: string
   /** Snapshot of the accepted cast's explicit targets, for linked triggers. */
   targetIds?: number[]
+  /** Snapshot of the accepted cast's explicit Oil Crab target part, for linked triggers. */
+  crabTarget?: CrabPart
   ownerId?: number
   skillRef?: SkillRef
   plannedEndFrame?: number
@@ -379,6 +383,8 @@ export interface ShareCodeEventV2 {
   frame: number
   casterSlot: number
   targetSlots: number[]
+  /** 油桶蟹（bossId=14）单次事件显式指定的受击部位；省略时沿用自动切换规则。 */
+  crabTarget?: CrabPart
   skillRef: SkillRef
   triggerSource: TriggerSource
 }

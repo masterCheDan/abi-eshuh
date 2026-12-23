@@ -351,7 +351,7 @@ export class EffectExecutor {
       const valueRow = pending.valueRowByTarget?.get(targetId) ?? pending.valueRow
       const crabAction = pending.crabAction ?? crabActionForSkill(pending.skillRef)
       const crab = targetId === -1 && isOilCrabEnv(this.env)
-        ? resolveOilCrabState(this.env, frame, crabAction, pending.issuerId, pending.isTick ? pending.crabPart : undefined)
+        ? resolveOilCrabState(this.env, frame, crabAction, pending.issuerId, pending.crabPart)
         : undefined
       if (crab?.blocked) {
         this.state.diagnostics.push({
