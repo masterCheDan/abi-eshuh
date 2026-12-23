@@ -22,11 +22,19 @@ export interface BossPhaseTarget {
     groggyGauge?: number
 }
 
+/** 单个 Boss 战斗内提取的完整敌方/子单位面板（来源于 data/raids.json EnemyList + data/enemies.json） */
+export interface BossUnitTarget extends BossPhaseTarget {
+    armorType?: BossArmorType
+    rank?: string
+}
+
 /** 单个难度（Normal..Lunatic, 0..7）的 Boss 真实面板 */
 export interface BossDifficultyStats extends BossPhaseTarget {
     level: number
     /** 多阶段/多主体总力战（如黑白、回转、若藻气垫船、Yesod）的可选目标列表 */
     phases?: BossPhaseTarget[]
+    /** 该难度 EnemyList 中全部已收录单位（本体与子单位）的精简真实面板 */
+    units?: BossUnitTarget[]
 }
 
 /** 单个 Boss 的精简数据 */

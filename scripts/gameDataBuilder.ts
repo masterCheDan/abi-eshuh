@@ -291,6 +291,14 @@ function buildEquipment(raw: Record<string, RawSkill>): Record<string, Record<st
   return result
 }
 
+const VALID_BOSS_ARMOR_TYPES = new Set([
+  'LightArmor',
+  'HeavyArmor',
+  'Unarmed',
+  'ElasticArmor',
+  'CompositeArmor',
+])
+
 function toEnemyPhaseTarget(enemy: RawSkill, level: number, overrideName?: string): Record<string, unknown> {
   const hp100 = Number(enemy.MaxHP100 ?? 0)
   const hp1 = Number(enemy.MaxHP1 ?? hp100)
@@ -311,6 +319,19 @@ function toEnemyPhaseTarget(enemy: RawSkill, level: number, overrideName?: strin
   }
   if (groggy > 0 && groggy < 900000000) target.groggyGauge = groggy
   return target
+}
+
+function toEnemyUnitTarget(enemy: RawSkill, level: number): Record<string, unknown> {
+  const base = toEnemyPhaseTarget(enemy, level)
+  const armorType = typeof enemy.ArmorType === 'string' && VALID_BOSS_ARMOR_TYPES.has(enemy.ArmorType)
+    ? enemy.ArmorType
+    : undefined
+  const rank = typeof enemy.Rank === 'string' && enemy.Rank.length > 0 ? enemy.Rank : undefined
+  return {
+    ...base,
+    ...(armorType ? { armorType } : {}),
+    ...(rank ? { rank } : {}),
+  }
 }
 
 function buildBossDifficultyStats(
@@ -344,10 +365,12 @@ function buildBossDifficultyStats(
       }
     }
     const primaryTarget = toEnemyPhaseTarget(primary, level)
+    const unitTargets = found.map(e => toEnemyUnitTarget(e, level))
     stats.push({
       level,
       ...primaryTarget,
       ...(phaseTargets.length > 1 ? { phases: phaseTargets } : {}),
+      units: unitTargets,
     })
   }
   return stats
