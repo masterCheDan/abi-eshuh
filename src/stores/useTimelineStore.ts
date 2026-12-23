@@ -1,6 +1,9 @@
 import { create } from 'zustand'
 import type { Student } from '../types/student'
 import type { StudentLane, SkillBlock, NsSuggestion } from '../types/timeline'
+import type { CrabPart } from '../domain/oilCrab'
+
+type SkillBlockInput = SkillBlock & { crabTarget?: CrabPart }
 import { normalizeTrigger } from '../domain/triggerEvidence'
 import type { SquadMode } from '../types/squad'
 
@@ -88,7 +91,7 @@ interface TimelineStore {
   suggestions: NsSuggestion[]
   setTotalFrames: (value: number | null) => void
   replaceSuggestions: (suggestions: NsSuggestion[]) => void
-  confirmSuggestion: (id: string, patch: Partial<SkillBlock>) => void
+  confirmSuggestion: (id: string, patch: Partial<SkillBlockInput>) => void
   /** 所有学生轨道（固定数量） */
   lanes: StudentLane[]
   /** 总时长（帧），默认 3 分钟 = 5400 帧 */
@@ -103,7 +106,7 @@ interface TimelineStore {
   /** 从 slot 移除学生 */
   unassignSlot: (slotIndex: number) => void
   /** 添加技能块 */
-  addSkillBlock: (slotIndex: number, block: SkillBlock) => void
+  addSkillBlock: (slotIndex: number, block: SkillBlockInput) => void
   /** 移动技能块到新位置（支持跨轨道移动） */
   moveSkillBlock: (fromSlotIndex: number, skillIndex: number, toSlotIndex: number, newStartFrame: number) => void
   /** 删除指定技能块 */
@@ -113,7 +116,7 @@ interface TimelineStore {
   /** 整体替换 lanes（导入分享码时使用） */
   replaceAllLanes: (lanes: StudentLane[]) => void
   /** 更新指定技能块的字段（用于人工校准等单字段修改） */
-  updateSkillBlock: (slotIndex: number, skillIndex: number, patch: Partial<SkillBlock>) => void
+  updateSkillBlock: (slotIndex: number, skillIndex: number, patch: Partial<SkillBlockInput>) => void
   /** 切换滚轮模式 */
   toggleScrollMode: () => void
 }

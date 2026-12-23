@@ -8,6 +8,8 @@ import { nsSkillFor } from '../../domain/student'
 import { StudentAvatar } from '../student-panel/StudentAvatar'
 import { SkillIcon } from './SkillIcon'
 import { useBossStore } from '../../stores/useBossStore'
+import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
+import { OilCrabPartPicker } from '../boss-panel/OilCrabPartPicker'
 import { useI18n, tpl } from '../../i18n'
 import { TargetPicker } from './TargetPicker'
 import { SummonTargetPicker } from './SummonTargetPicker'
@@ -211,6 +213,8 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
     const squadStudents = useMemo(() => slots.filter(slot => slot.student).map(slot => slot.student!), [slots])
     const [targetIds, setTargetIds] = useState<number[]>([])
     const [targetSummonIds, setTargetSummonIds] = useState<string[]>([])
+    const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(undefined)
+    const isOilCrab = useBossStore((s) => s.selectedBossId === OIL_CRAB_BOSS_ID)
     const simulation = useSimulationStore((s) => s.result)
     const activeSummons = useMemo(() => activeSummonsAtFrame(simulation?.effectAudit, 0), [simulation?.effectAudit])
     const ref = gearLevel > 0 && student.Skills.G ? { kind: 'gear_public' } as const : { kind: 'public' } as const
@@ -228,6 +232,9 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
     const needsAutoTarget = !eligibility.inheritExTarget && (policy === 'formation' || policy === 'select-ally' || policy === 'select-any')
     const autoTargetIds = scheduling.nsTargets?.[slotIndex] ?? []
     const selectedTargetIds = resolvedTargetIds(policy, student.Id, targetIds)
+    const targetsEnemy = isManualTargetPolicy(policy) ? targetIds.includes(-1) : (policy === 'boss' || policy === 'mixed')
+    const showOilCrabPicker = isOilCrab && targetsEnemy
+    const effectiveCrabTarget = showOilCrabPicker ? crabTarget : undefined
 
     const handleAddNs = () => {
         if (automatic) return
@@ -239,6 +246,7 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
             targetId: selectedTargetIds[0] ?? student.Id,
             targetIds: selectedTargetIds,
             targetSummonIds,
+            ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
             skillRef: ref,
             triggerSource: 'manual',
         })
@@ -308,8 +316,34 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
             </>}
             {!automatic && <>
             <div className="px-3 pb-1">
-                {isManualTargetPolicy(policy) ? <div className="space-y-2"><TargetPicker options={targetOptions(policy, squadStudents, t.event_log.target_boss)} selectedIds={targetIds} onChange={setTargetIds} label={t.skill.target} /><SummonTargetPicker summons={activeSummons} selectedIds={targetSummonIds} onChange={setTargetSummonIds} /></div>
-                    : <FixedTarget policy={policy} t={t} />}
+                {isManualTargetPolicy(policy) ? (
+                    <div className="space-y-2">
+                        <TargetPicker options={targetOptions(policy, squadStudents, t.event_log.target_boss)} selectedIds={targetIds} onChange={setTargetIds} label={t.skill.target} />
+                        <SummonTargetPicker summons={activeSummons} selectedIds={targetSummonIds} onChange={setTargetSummonIds} />
+                        {showOilCrabPicker && (
+                            <OilCrabPartPicker
+                                compact
+                                value={crabTarget}
+                                onChange={setCrabTarget}
+                                frame={0}
+                                action="NS"
+                                studentId={student.Id}
+                            />
+                        )}
+                    </div>
+                ) : showOilCrabPicker ? (
+                    <div className="space-y-1">
+                        {policy === 'mixed' && <FixedTarget policy="self" t={t} />}
+                        <OilCrabPartPicker
+                            compact
+                            value={crabTarget}
+                            onChange={setCrabTarget}
+                            frame={0}
+                            action="NS"
+                            studentId={student.Id}
+                        />
+                    </div>
+                ) : <FixedTarget policy={policy} t={t} />}
             </div>
             <div className="flex items-center justify-end gap-1.5 px-3 pb-2.5 pt-1">
                 <button
@@ -317,7 +351,9 @@ function NsSubCard({ student, ns, slotIndex, nsLevel }: { student: Student; ns: 
                     onDragStart={(e) => {
                         e.dataTransfer.setData('application/x-skill-block', JSON.stringify({
                             type: 'ns', name: ns.Name, startFrame: 0,
-                            studentId: student.Id, targetId: selectedTargetIds[0] ?? student.Id, targetIds: selectedTargetIds, targetSummonIds, skillRef: ref, triggerSource: 'manual',
+                            studentId: student.Id, targetId: selectedTargetIds[0] ?? student.Id, targetIds: selectedTargetIds, targetSummonIds,
+                            ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
+                            skillRef: ref, triggerSource: 'manual',
                         }))
                         e.dataTransfer.effectAllowed = 'copyMove'
                     }}
@@ -347,10 +383,15 @@ function SsSubCard({ student, ep, slotIndex, ssLevel }: { student: Student; ep: 
     const squadStudents = useMemo(() => slots.filter(slot => slot.student).map(slot => slot.student!), [slots])
     const [targetIds, setTargetIds] = useState<number[]>([])
     const [targetSummonIds, setTargetSummonIds] = useState<string[]>([])
+    const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(undefined)
+    const isOilCrab = useBossStore((s) => s.selectedBossId === OIL_CRAB_BOSS_ID)
     const simulation = useSimulationStore((s) => s.result)
     const activeSummons = useMemo(() => activeSummonsAtFrame(simulation?.effectAudit, 0), [simulation?.effectAudit])
     const policy = rules.targeting.policy(ep.Effects)
     const selectedTargetIds = resolvedTargetIds(policy, student.Id, targetIds)
+    const targetsEnemy = isManualTargetPolicy(policy) ? targetIds.includes(-1) : (policy === 'boss' || policy === 'mixed')
+    const showOilCrabPicker = isOilCrab && targetsEnemy
+    const effectiveCrabTarget = showOilCrabPicker ? crabTarget : undefined
 
     const handleAddSs = () => {
         addSkillBlock(slotIndex, {
@@ -361,6 +402,7 @@ function SsSubCard({ student, ep, slotIndex, ssLevel }: { student: Student; ep: 
             targetId: selectedTargetIds[0] ?? student.Id,
             targetIds: selectedTargetIds,
             targetSummonIds,
+            ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
             skillRef: { kind: 'extra_passive' }, triggerSource: 'manual',
         })
     }
@@ -390,8 +432,34 @@ function SsSubCard({ student, ep, slotIndex, ssLevel }: { student: Student; ep: 
                 </div>
             </div>
             <div className="px-3 pb-1">
-                {isManualTargetPolicy(policy) ? <div className="space-y-2"><TargetPicker options={targetOptions(policy, squadStudents, t.event_log.target_boss)} selectedIds={targetIds} onChange={setTargetIds} label={t.skill.target} /><SummonTargetPicker summons={activeSummons} selectedIds={targetSummonIds} onChange={setTargetSummonIds} /></div>
-                    : <FixedTarget policy={policy} t={t} />}
+                {isManualTargetPolicy(policy) ? (
+                    <div className="space-y-2">
+                        <TargetPicker options={targetOptions(policy, squadStudents, t.event_log.target_boss)} selectedIds={targetIds} onChange={setTargetIds} label={t.skill.target} />
+                        <SummonTargetPicker summons={activeSummons} selectedIds={targetSummonIds} onChange={setTargetSummonIds} />
+                        {showOilCrabPicker && (
+                            <OilCrabPartPicker
+                                compact
+                                value={crabTarget}
+                                onChange={setCrabTarget}
+                                frame={0}
+                                action="NS"
+                                studentId={student.Id}
+                            />
+                        )}
+                    </div>
+                ) : showOilCrabPicker ? (
+                    <div className="space-y-1">
+                        {policy === 'mixed' && <FixedTarget policy="self" t={t} />}
+                        <OilCrabPartPicker
+                            compact
+                            value={crabTarget}
+                            onChange={setCrabTarget}
+                            frame={0}
+                            action="NS"
+                            studentId={student.Id}
+                        />
+                    </div>
+                ) : <FixedTarget policy={policy} t={t} />}
             </div>
             <div className="flex items-center justify-end gap-1.5 px-3 pb-2.5 pt-1">
                 {autoSs ? (
@@ -406,6 +474,7 @@ function SsSubCard({ student, ep, slotIndex, ssLevel }: { student: Student; ep: 
                                 e.dataTransfer.setData('application/x-skill-block', JSON.stringify({
                                     type: 'ss', name: ep.Name, startFrame: 0,
                                     studentId: student.Id, targetId: selectedTargetIds[0] ?? student.Id, targetIds: selectedTargetIds, targetSummonIds,
+                                    ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
                                     skillRef: { kind: 'extra_passive' }, triggerSource: 'manual',
                                 }))
                                 e.dataTransfer.effectAllowed = 'copyMove'

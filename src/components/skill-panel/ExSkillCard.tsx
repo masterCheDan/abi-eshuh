@@ -3,6 +3,9 @@ import type { Student } from '../../types/student'
 import { useTimelineStore } from '../../stores/useTimelineStore'
 import { useSquadStore } from '../../stores/useSquadStore'
 import { useSimulationStore } from '../../stores/useSimulationStore'
+import { useBossStore } from '../../stores/useBossStore'
+import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
+import { OilCrabPartPicker } from '../boss-panel/OilCrabPartPicker'
 import { SkillIcon } from './SkillIcon'
 import { useI18n } from '../../i18n'
 import {
@@ -27,8 +30,10 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
   const [vMs, setMs] = useState('0')
   const [targetIds, setTargetIds] = useState<number[]>([])
   const [targetSummonIds, setTargetSummonIds] = useState<string[]>([])
+  const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(undefined)
   const addSkillBlock = useTimelineStore((s) => s.addSkillBlock)
   const slots = useSquadStore((s) => s.config.slots)
+  const isOilCrab = useBossStore((s) => s.selectedBossId === OIL_CRAB_BOSS_ID)
 
   const slot = useMemo(() => slots.find((s) => s.student?.Id === student.Id), [slots, student.Id])
   const slotIndex = slot?.index ?? -1
@@ -47,6 +52,9 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
   )
   const targetPolicy = (skillView?.targeting.policy ?? 'self') as SkillTargetPolicy
   const isManualTarget = skillView?.isManualTarget ?? false
+  const targetsEnemy = isManualTarget ? targetIds.includes(-1) : (targetPolicy === 'boss' || targetPolicy === 'mixed')
+  const showOilCrabPicker = isOilCrab && targetsEnemy
+  const effectiveCrabTarget = showOilCrabPicker ? crabTarget : undefined
 
   // targetId: null=未选择, -1=Boss, other=学生ID
   const selected = !isManualTarget || (skillView?.targeting.min != null
@@ -126,6 +134,7 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
     addSkillBlock(slotIndex, {
       type: 'ex', name: ex.Name, startFrame: totalFrames,
       studentId: student.Id, targetId: effectiveTargetIds()[0] ?? student.Id, targetIds: effectiveTargetIds(), targetSummonIds,
+      ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
       skillRef: { kind: 'ex' }, triggerSource: 'manual',
       skillCost: baseSkillCost, skillDuration: ex.Duration,
     })
@@ -200,7 +209,39 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
       </div>
 
       {/* 目标选择器 */}
-      {isManualTarget ? <div className="space-y-2"><TargetPicker options={targetOptions} selectedIds={targetIds} onChange={setTargetIds} label={t.skill.target} multiple={skillView?.targeting.max !== 1} /><SummonTargetPicker summons={activeSummons} selectedIds={targetSummonIds} onChange={setTargetSummonIds} /></div> : (
+      {isManualTarget ? (
+        <div className="space-y-2">
+          <TargetPicker options={targetOptions} selectedIds={targetIds} onChange={setTargetIds} label={t.skill.target} multiple={skillView?.targeting.max !== 1} />
+          <SummonTargetPicker summons={activeSummons} selectedIds={targetSummonIds} onChange={setTargetSummonIds} />
+          {showOilCrabPicker && (
+            <OilCrabPartPicker
+              value={crabTarget}
+              onChange={setCrabTarget}
+              frame={totalFrames}
+              action="EX"
+              studentId={student.Id}
+            />
+          )}
+        </div>
+      ) : showOilCrabPicker ? (
+        <div className="space-y-1.5">
+          {targetPolicy === 'mixed' && (
+            <div className="flex items-center gap-2 text-xs">
+              <span style={{ color: 'var(--text-muted)' }}>{t.skill.target}</span>
+              <span className="font-game text-[11px] px-1.5 py-0.5 rounded" style={{ color: 'var(--ok)', background: 'color-mix(in srgb, var(--ok) 10%, transparent)' }}>
+                {t.skill.target_self}
+              </span>
+            </div>
+          )}
+          <OilCrabPartPicker
+            value={crabTarget}
+            onChange={setCrabTarget}
+            frame={totalFrames}
+            action="EX"
+            studentId={student.Id}
+          />
+        </div>
+      ) : (
         <div className="flex items-center gap-2 text-xs">
           <span style={{ color: 'var(--text-muted)' }}>{t.skill.target}</span>
           <span className="font-game text-[11px] px-1.5 py-0.5 rounded" style={{ color: targetPolicy === 'boss' ? '#fff' : 'var(--ok)', background: targetPolicy === 'boss' ? 'var(--danger)' : 'color-mix(in srgb, var(--ok) 10%, transparent)' }}>
@@ -237,6 +278,7 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
             e.dataTransfer.setData('application/x-skill-block', JSON.stringify({
               type: 'ex', name: ex.Name, startFrame: 0,
               studentId: student.Id, targetId: effectiveTargetIds()[0] ?? student.Id, targetIds: effectiveTargetIds(), targetSummonIds,
+              ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
               skillRef: { kind: 'ex' }, triggerSource: 'manual', skillCost: baseSkillCost,
             }))
             e.dataTransfer.effectAllowed = 'copyMove'

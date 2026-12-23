@@ -108,6 +108,26 @@ export interface OilCrabI18nPack {
     partCol: string
     phaseLabel: (p: 1 | 2) => string
   }
+  selector: {
+    fieldLabel: string
+    autoLabel: string
+    autoTooltip: string
+    autoResolved: (partName: string) => string
+    armorShort: Record<CrabArmor, string>
+    partPhase: Record<CrabPart, string>
+    invalidBadge: string
+    clickToEdit: string
+    editBtn: string
+    blockedReasons: {
+      transition: string
+      steel_unavailable_in_p1: string
+      part_unavailable_in_p2: string
+      part_broken: string
+      ex_only: string
+      window_closed: string
+      unknown: string
+    }
+  }
 }
 
 const ZH: OilCrabI18nPack = {
@@ -245,6 +265,35 @@ const ZH: OilCrabI18nPack = {
     drumTag: '油桶',
     partCol: '部位',
     phaseLabel: (p) => `P${p}`,
+  },
+  selector: {
+    fieldLabel: '油桶蟹部位',
+    autoLabel: '自动',
+    autoTooltip: '沿用默认蟹腹与目标切换规则',
+    autoResolved: (partName) => `自动 · ${partName}`,
+    armorShort: {
+      Unarmed: '特殊甲',
+      LightArmor: '轻甲',
+    },
+    partPhase: {
+      belly: 'P1/P2',
+      left: 'P1',
+      right: 'P1',
+      ship: 'P1',
+      steel: 'P2',
+    },
+    invalidBadge: '无效',
+    clickToEdit: '点击编辑目标与事件',
+    editBtn: '编辑',
+    blockedReasons: {
+      transition: '转场期间不可攻击，此目标当前无效（不会自动回退）',
+      steel_unavailable_in_p1: '钢铁蟹螯仅在 P2 可选（当前为 P1），无效且不回退',
+      part_unavailable_in_p2: '该部位仅在 P1 可选（当前为 P2），无效且不回退',
+      part_broken: '该部位在此刻已被破坏，当前目标无效（不回退）',
+      ex_only: '该部位仅可由 EX 技能瞄准，非 EX 技能无效',
+      window_closed: '当前不在该部位开放窗口内，目标无效（不会自动回退）',
+      unknown: '当前时段该目标无效（不会自动回退）',
+    },
   },
 }
 
@@ -384,6 +433,35 @@ const EN: OilCrabI18nPack = {
     partCol: 'Part',
     phaseLabel: (p) => `P${p}`,
   },
+  selector: {
+    fieldLabel: 'Oil Crab Part',
+    autoLabel: 'Auto',
+    autoTooltip: 'Follow default Belly & target-switch rules',
+    autoResolved: (partName) => `Auto · ${partName}`,
+    armorShort: {
+      Unarmed: 'Special',
+      LightArmor: 'Light',
+    },
+    partPhase: {
+      belly: 'P1/P2',
+      left: 'P1',
+      right: 'P1',
+      ship: 'P1',
+      steel: 'P2',
+    },
+    invalidBadge: 'Invalid',
+    clickToEdit: 'Click to edit target & event',
+    editBtn: 'Edit',
+    blockedReasons: {
+      transition: 'Target unavailable during phase transition (no auto-fallback)',
+      steel_unavailable_in_p1: 'Steel Claw is P2-only (currently P1); invalid with no fallback',
+      part_unavailable_in_p2: 'This part is P1-only (currently P2); invalid with no fallback',
+      part_broken: 'This part is already broken at this frame (no auto-fallback)',
+      ex_only: 'This part can only be targeted by EX skills',
+      window_closed: 'Part window is closed at this frame (invalid, no auto-fallback)',
+      unknown: 'Target is invalid at this frame (no auto-fallback)',
+    },
+  },
 }
 
 const JA: OilCrabI18nPack = {
@@ -521,6 +599,35 @@ const JA: OilCrabI18nPack = {
     drumTag: 'ドラム缶',
     partCol: '部位',
     phaseLabel: (p) => `P${p}`,
+  },
+  selector: {
+    fieldLabel: 'オイルクラブ部位',
+    autoLabel: '自動',
+    autoTooltip: '初期の蟹腹および対象切替ルールに従います',
+    autoResolved: (partName) => `自動 · ${partName}`,
+    armorShort: {
+      Unarmed: '特殊',
+      LightArmor: '軽装備',
+    },
+    partPhase: {
+      belly: 'P1/P2',
+      left: 'P1',
+      right: 'P1',
+      ship: 'P1',
+      steel: 'P2',
+    },
+    invalidBadge: '無効',
+    clickToEdit: 'クリックして対象・イベントを編集',
+    editBtn: '編集',
+    blockedReasons: {
+      transition: 'フェーズ移行中は攻撃不可（無効・自動フォールバックなし）',
+      steel_unavailable_in_p1: '鋼鉄ハサミは P2 専用（現在 P1）・無効（フォールバックなし）',
+      part_unavailable_in_p2: 'この部位は P1 専用（現在 P2）・無効（フォールバックなし）',
+      part_broken: 'この部位はこの時点で破壊済みのため無効（フォールバックなし）',
+      ex_only: 'この部位は EX スキルのみ対象にできます（無効）',
+      window_closed: '開放ウィンドウ外のため無効（自動フォールバックなし）',
+      unknown: 'この時刻では対象が無効です（自動フォールバックなし）',
+    },
   },
 }
 

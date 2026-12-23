@@ -169,11 +169,15 @@ export function summarizeOilCrabDamage(
   for (const entry of entries) {
     if (entry.targetId !== -1 || !['Damage', 'DamageDebuff'].includes(entry.effectType)) continue
     const action = ledgerEntryToCrabAction(entry)
-    const state = stateEvaluator(config, difficulty, entry.frame, action, entry.issuerId)
+    const explicitPart = (entry as EffectLedgerEntry & { crabPart?: CrabPart }).crabPart
+    const effectiveConfig: CrabConfig = explicitPart !== undefined
+      ? { ...config, targets: [{ frame: entry.frame, part: explicitPart, action: 'all' }] }
+      : config
+    const state = stateEvaluator(effectiveConfig, difficulty, entry.frame, action, entry.issuerId)
     entryStates.set(entry, state)
 
+    const resolvedPart = explicitPart ?? state.part
     if (state.blocked) {
-      const resolvedPart = (entry as EffectLedgerEntry & { crabPart?: CrabPart }).crabPart ?? state.part
       blockedEntries.push({
         entry,
         action,
@@ -185,7 +189,6 @@ export function summarizeOilCrabDamage(
     }
 
     if (entry.damage?.status === 'estimated') {
-      const resolvedPart = (entry as EffectLedgerEntry & { crabPart?: CrabPart }).crabPart ?? state.part
       const bucket = partMap.get(resolvedPart)!
       bucket.armor = OIL_CRAB_PART_ARMOR[resolvedPart]
       bucket.expected += entry.damage.expected

@@ -5,6 +5,16 @@ import { useTimelineStore } from '../../stores/useTimelineStore'
 import { useSquadStore } from '../../stores/useSquadStore'
 import { useSimulationStore } from '../../stores/useSimulationStore'
 import { useThemeStore } from '../../stores/useThemeStore'
+import { useBossStore } from '../../stores/useBossStore'
+import { OIL_CRAB_BOSS_ID, useOilCrabStore } from '../../stores/useOilCrabStore'
+import { getOilCrabI18n } from '../boss-panel/oilCrabI18n'
+import {
+  evaluateOilCrabTargetState,
+  formatOilCrabTargetLabel,
+  getSkillCrabTarget,
+  skillTargetsEnemy,
+  skillTypeToCrabAction,
+} from '../boss-panel/oilCrabTargetModel'
 import { DRAG_SKILL_KEY } from '../skill-panel/SkillAddForm'
 import { SkillIcon } from '../skill-panel/SkillIcon'
 import { StudentAvatar } from '../student-panel/StudentAvatar'
@@ -218,7 +228,19 @@ function computeSkillRows(
 }
 
 export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, highlightedFrame }: TimelineLaneProps) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
+  const oilCrabCopy = useMemo(() => getOilCrabI18n(locale), [locale])
+  const selectedBossId = useBossStore((s) => s.selectedBossId)
+  const selectedDifficulty = useBossStore((s) => s.selectedDifficulty)
+  const isOilCrab = selectedBossId === OIL_CRAB_BOSS_ID
+  const oilCrabRevision = useOilCrabStore((s) => s.revision)
+  const oilCrabByDifficulty = useOilCrabStore((s) => s.byDifficulty)
+  const getOilCrabConfig = useOilCrabStore((s) => s.getConfig)
+  const oilCrabConfig = useMemo(() => {
+    void oilCrabRevision
+    void oilCrabByDifficulty
+    return isOilCrab ? getOilCrabConfig(selectedDifficulty) : null
+  }, [isOilCrab, selectedDifficulty, oilCrabRevision, oilCrabByDifficulty, getOilCrabConfig])
   // 订阅主题以触发 studentSkillStyles 重算
   const resolved = useThemeStore((s) => s.resolved)
   const { student, studentId, skills, slotIndex } = lane
@@ -561,17 +583,36 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
           const isEx = skill.type === 'ex'
 
           // 高亮：错误面板点击时对应帧的 EX 块闪烁
+          const skillCrabTarget = getSkillCrabTarget(skill)
+          const showCrabTarget = isOilCrab && oilCrabConfig != null && (skillTargetsEnemy(skill) || skillCrabTarget !== undefined)
+          const crabEval = showCrabTarget
+            ? evaluateOilCrabTargetState({
+                config: oilCrabConfig,
+                difficulty: selectedDifficulty,
+                frame: skill.startFrame,
+                action: skillTypeToCrabAction(skill.type, skill.skillRef?.kind),
+                studentId: student.Id,
+                crabTarget: skillCrabTarget,
+              })
+            : null
+          const crabCompactLabel = crabEval
+            ? formatOilCrabTargetLabel({ crabTarget: skillCrabTarget, state: crabEval, locale, compact: true })
+            : null
+          const crabFullLabel = crabEval
+            ? formatOilCrabTargetLabel({ crabTarget: skillCrabTarget, state: crabEval, locale, compact: false })
+            : null
+
           const isHighlighted = highlightedFrame != null && skill.startFrame === highlightedFrame && isEx
 
           // 越界爆红检测直接消费引擎验证结果，避免重复实现减费规则。
-          const isWarning = isEx && (() => {
+          const isWarning = Boolean(crabCompactLabel?.blocked) || (isEx && (() => {
             if (globalExFrames.has(skill.startFrame)) return true
             return simulation?.errors.some(error =>
               error.frame === skill.startFrame
               && error.issuerId === student.Id
               && ['COST_EXCEEDED', 'OUT_OF_WINDOW', 'COOLDOWN', 'INVALID_CONDITION', 'INVALID_TARGET'].includes(error.type)
             ) ?? false
-          })()
+          })())
 
           const topOffset = totalRows <= 1
             ? '50%'
@@ -593,6 +634,9 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
                 onDragOver={(e) => { e.stopPropagation(); e.preventDefault() }}
                 onContextMenu={(e) => (skill.type === 'ns' || skill.type === 'ss') && handleContextMenu(e, i)}
                 onClick={() => setEditingSkillIndex(i)}
+                title={crabFullLabel
+                  ? `${skill.name} · ${crabFullLabel.text}${crabFullLabel.blockedText ? ` (${crabFullLabel.blockedText})` : ''} · ${oilCrabCopy.selector.clickToEdit}`
+                  : `${skill.name} · ${oilCrabCopy.selector.clickToEdit}`}
                 className="absolute flex items-center cursor-grab active:cursor-grabbing z-20 group"
                 style={{
                   left: x,
@@ -647,7 +691,25 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
                     opacity: isEx ? 1 : 0.85,
                   }}
                 >
-                  {skill.type.toUpperCase()}{isEx && preW + activeW > 90 ? ` · ${skill.name}` : ''}
+                  <span className="inline-flex items-center gap-1">
+                    <span>{skill.type.toUpperCase()}</span>
+                    {crabCompactLabel && (
+                      <span
+                        className="inline-flex items-center gap-0.5 px-1 rounded text-[8.5px] leading-tight shrink-0"
+                        style={{
+                          background: crabCompactLabel.blocked
+                            ? 'var(--danger-soft)'
+                            : `color-mix(in srgb, ${crabCompactLabel.armorColor} 20%, var(--bg-surface))`,
+                          color: crabCompactLabel.blocked ? 'var(--danger)' : crabCompactLabel.armorColor,
+                          border: `1px solid ${crabCompactLabel.blocked ? 'var(--danger)' : `color-mix(in srgb, ${crabCompactLabel.armorColor} 45%, transparent)`}`,
+                        }}
+                      >
+                        {crabCompactLabel.text}
+                        {crabCompactLabel.blocked ? '!' : ''}
+                      </span>
+                    )}
+                    {isEx && preW + activeW > (crabCompactLabel ? 130 : 90) ? ` · ${skill.name}` : ''}
+                  </span>
                 </span>
 
                 {/* 人工校准锁图标 */}
@@ -684,6 +746,20 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
                     }}
                   />
                 )}
+
+                {/* 明显编辑入口按钮 */}
+                <button
+                  type="button"
+                  draggable={false}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(event) => { event.stopPropagation(); setEditingSkillIndex(i) }}
+                  className="absolute right-3.5 -top-1.5 h-4 px-1 flex items-center justify-center rounded-full text-white text-[9px] leading-none opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity z-30 shadow"
+                  style={{ background: 'var(--accent)' }}
+                  title={oilCrabCopy.selector.clickToEdit}
+                  aria-label={oilCrabCopy.selector.editBtn}
+                >
+                  ✎
+                </button>
 
                 {/* 删除按钮 */}
                 <button
@@ -735,6 +811,32 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
                       <div className="flex justify-between">
                         <span style={{ color: 'var(--text-muted)' }}>前摇时长</span>
                         <span className="font-mono" style={{ color: 'var(--text-muted)' }}>{segs.preCast}帧</span>
+                      </div>
+                      {crabFullLabel && (
+                        <div className="pt-1 mt-1 border-t space-y-1" style={{ borderColor: 'var(--border-light)' }}>
+                          <div className="flex items-center justify-between gap-2">
+                            <span style={{ color: 'var(--text-muted)' }}>{oilCrabCopy.selector.fieldLabel}</span>
+                            <span
+                              className="px-1.5 py-0.5 rounded font-medium text-[10px]"
+                              style={{
+                                background: crabFullLabel.blocked
+                                  ? 'var(--danger-soft)'
+                                  : `color-mix(in srgb, ${crabFullLabel.armorColor} 14%, transparent)`,
+                                color: crabFullLabel.blocked ? 'var(--danger)' : crabFullLabel.armorColor,
+                              }}
+                            >
+                              {crabFullLabel.text} · {oilCrabCopy.selector.armorShort[crabFullLabel.armor]} · {oilCrabCopy.damage.phaseLabel(crabFullLabel.phase)}
+                            </span>
+                          </div>
+                          {crabFullLabel.blockedText && (
+                            <div className="text-[10px] whitespace-normal max-w-[220px]" style={{ color: 'var(--danger)' }}>
+                              [{oilCrabCopy.selector.invalidBadge}] {crabFullLabel.blockedText}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <div className="pt-1 text-[10px]" style={{ color: 'var(--accent)' }}>
+                        ✎ {oilCrabCopy.selector.clickToEdit}
                       </div>
                     </div>
                   </div>

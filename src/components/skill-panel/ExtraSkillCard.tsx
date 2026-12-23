@@ -3,6 +3,9 @@ import type { Student, ExtraSkill } from '../../types/student'
 import { useTimelineStore } from '../../stores/useTimelineStore'
 import { useSquadStore } from '../../stores/useSquadStore'
 import { useSimulationStore } from '../../stores/useSimulationStore'
+import { useBossStore } from '../../stores/useBossStore'
+import { OIL_CRAB_BOSS_ID, type CrabPart } from '../../domain/oilCrab'
+import { OilCrabPartPicker } from '../boss-panel/OilCrabPartPicker'
 import { SkillIcon } from './SkillIcon'
 import { useI18n } from '../../i18n'
 import {
@@ -28,6 +31,7 @@ export function ExtraSkillCard({ student, extraSkill }: ExtraSkillCardProps) {
     const allLanes = useTimelineStore((s) => s.lanes)
     const addSkillBlock = useTimelineStore((s) => s.addSkillBlock)
     const simulation = useSimulationStore((s) => s.result)
+    const isOilCrab = useBossStore((s) => s.selectedBossId === OIL_CRAB_BOSS_ID)
     const slot = useMemo(() => slots.find((value) => value.student?.Id === student.Id), [slots, student.Id])
     const slotIndex = slot?.index ?? -1
     const gearLevel = slot?.gearLevel ?? 1
@@ -67,6 +71,10 @@ export function ExtraSkillCard({ student, extraSkill }: ExtraSkillCardProps) {
     const isManualTarget = skillView?.isManualTarget ?? false
     const [selectedTargets, setSelectedTargets] = useState<number[]>([])
     const [selectedSummonIds, setSelectedSummonIds] = useState<string[]>([])
+    const [crabTarget, setCrabTarget] = useState<CrabPart | undefined>(undefined)
+    const targetsEnemy = isManualTarget ? selectedTargets.includes(-1) : (targetPolicy === 'boss' || targetPolicy === 'mixed')
+    const showOilCrabPicker = isOilCrab && targetsEnemy
+    const effectiveCrabTarget = showOilCrabPicker ? crabTarget : undefined
 
     const targetOptions = useMemo<TargetOption<number>[]>(() => skillView?.availableTargets ?? [], [skillView])
 
@@ -120,6 +128,7 @@ export function ExtraSkillCard({ student, extraSkill }: ExtraSkillCardProps) {
             targetId: targetIds[0] ?? student.Id,
             targetIds,
             targetSummonIds: selectedSummonIds,
+            ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
             skillRef: { kind: 'extra_ex', extraSkillId: extraSkill.Id },
             triggerSource: 'manual',
             skillCost: baseSkillCost,
@@ -232,7 +241,41 @@ export function ExtraSkillCard({ student, extraSkill }: ExtraSkillCardProps) {
                     <span style={{ color: 'var(--text-muted)' }}>{extraSkill.Duration} {t.skill.frame}</span>
                 </div>
 
-                {isManualTarget ? <div className="mb-1.5 space-y-2"><TargetPicker options={targetOptions} selectedIds={selectedTargets} onChange={setSelectedTargets} label={t.skill.target} /><SummonTargetPicker summons={activeSummons} selectedIds={selectedSummonIds} onChange={setSelectedSummonIds} /></div> : (
+                {isManualTarget ? (
+                    <div className="mb-1.5 space-y-2">
+                        <TargetPicker options={targetOptions} selectedIds={selectedTargets} onChange={setSelectedTargets} label={t.skill.target} />
+                        <SummonTargetPicker summons={activeSummons} selectedIds={selectedSummonIds} onChange={setSelectedSummonIds} />
+                        {showOilCrabPicker && (
+                            <OilCrabPartPicker
+                                compact
+                                value={crabTarget}
+                                onChange={setCrabTarget}
+                                frame={totalFrames}
+                                action="EX"
+                                studentId={student.Id}
+                            />
+                        )}
+                    </div>
+                ) : showOilCrabPicker ? (
+                    <div className="mb-1.5 space-y-1">
+                        {targetPolicy === 'mixed' && (
+                            <div className="text-[10px]">
+                                <span style={{ color: 'var(--text-muted)' }}>{t.skill.target} </span>
+                                <span className="rounded px-2 py-1" style={{ color: 'var(--text-secondary)', background: 'var(--bg-surface)' }}>
+                                    {t.skill.target_self}
+                                </span>
+                            </div>
+                        )}
+                        <OilCrabPartPicker
+                            compact
+                            value={crabTarget}
+                            onChange={setCrabTarget}
+                            frame={totalFrames}
+                            action="EX"
+                            studentId={student.Id}
+                        />
+                    </div>
+                ) : (
                     <div className="mb-1.5 text-[10px]"><span style={{ color: 'var(--text-muted)' }}>{t.skill.target} </span><span className="rounded px-2 py-1" style={{ color: targetPolicy === 'boss' ? '#fff' : 'var(--text-secondary)', background: targetPolicy === 'boss' ? 'var(--danger)' : 'var(--bg-surface)' }}>{targetPolicy === 'self' ? t.skill.target_self : targetPolicy === 'boss' ? t.event_log.target_boss : targetPolicy === 'mixed' ? `${t.skill.target_self} / ${t.event_log.target_boss}` : '固定编队范围'}</span></div>
                 )}
 
@@ -258,6 +301,7 @@ export function ExtraSkillCard({ student, extraSkill }: ExtraSkillCardProps) {
                             e.dataTransfer.setData('application/x-skill-block', JSON.stringify({
                                 type: 'ex', name: extraSkill.Name, startFrame: 0,
                                 studentId: student.Id, targetId: effectiveTargets()[0] ?? student.Id, targetIds: effectiveTargets(), targetSummonIds: selectedSummonIds,
+                                ...(effectiveCrabTarget !== undefined ? { crabTarget: effectiveCrabTarget } : {}),
                                 skillRef: { kind: 'extra_ex', extraSkillId: extraSkill.Id }, triggerSource: 'manual',
                                 skillCost: baseSkillCost,
                                 skillDuration: extraSkill.Duration || 0,
