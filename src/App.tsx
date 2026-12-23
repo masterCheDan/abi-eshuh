@@ -20,6 +20,8 @@ import { SquadPanel } from './components/squad/SquadPanel'
 import { CardOrderEditor } from './components/squad/CardOrderEditor'
 import { SkillPanel } from './components/skill-panel/SkillPanel'
 import { BossPanel } from './components/boss-panel/BossPanel'
+import { getOilCrabI18n } from './components/boss-panel/oilCrabI18n'
+import { OIL_CRAB_BOSS_ID } from './domain/oilCrab'
 import { I18nProvider, useI18n, type SupportedLocale } from './i18n'
 import {
   IconAutoTheme,
@@ -41,6 +43,7 @@ const LOCALE_SHORT: Record<SupportedLocale, string> = {
 function AppContent() {
   const { loadStudents, getStudent } = useStudentStore()
   const { locale, setLocale, t } = useI18n()
+  const oilCrabCopy = getOilCrabI18n(locale)
   const { mode, setMode } = useThemeStore()
 
   const leftOpen = useUiStore((s) => s.leftOpen)
@@ -131,7 +134,10 @@ function AppContent() {
               {selectedBoss ? selectedBoss.Name : t.boss.none}
             </span>
             <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-              · {t.terrain[selectedTerrain]} · {t.armor[selectedArmorType] ?? selectedArmorType}
+              · {t.terrain[selectedTerrain]} ·{' '}
+              {selectedBoss?.Id === OIL_CRAB_BOSS_ID
+                ? oilCrabCopy.dualArmorShort
+                : (t.armor[selectedArmorType] ?? selectedArmorType)}
             </span>
           </button>
         </div>

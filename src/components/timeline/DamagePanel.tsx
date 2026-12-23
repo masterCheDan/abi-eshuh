@@ -4,6 +4,11 @@ import { useSimulationStore } from '../../stores/useSimulationStore'
 import { useSquadStore } from '../../stores/useSquadStore'
 import { useBossStore } from '../../stores/useBossStore'
 import { useStudentStore } from '../../stores/useStudentStore'
+import { OIL_CRAB_BOSS_ID, useOilCrabStore } from '../../stores/useOilCrabStore'
+import { useI18n } from '../../i18n'
+import { OIL_CRAB_PART_ARMOR, type CrabPart } from '../../domain/oilCrab'
+import { getOilCrabI18n } from '../boss-panel/oilCrabI18n'
+import { summarizeOilCrabDamage } from './oilCrabTimeline'
 import {
   defaultDamageProbability,
   defaultDamageStats,
@@ -239,6 +244,8 @@ function ProbabilityCurveChart({
 }
 
 export function DamagePanel() {
+  const { locale } = useI18n()
+  const oilCrabCopy = useMemo(() => getOilCrabI18n(locale), [locale])
   const dialog = useRef<HTMLDialogElement>(null)
   const [showNormalAttacksInTable, setShowNormalAttacksInTable] = useState(false)
   const config = useDamageStore(s => s.config)
@@ -268,6 +275,16 @@ export function DamagePanel() {
   const difficulty = useBossStore(s => s.selectedDifficulty)
   const armor = useBossStore(s => s.selectedArmorType)
   const terrain = useBossStore(s => s.selectedTerrain)
+  const isOilCrab = selectedBossId === OIL_CRAB_BOSS_ID
+  const oilCrabRevision = useOilCrabStore(s => s.revision)
+  const oilCrabByDifficulty = useOilCrabStore(s => s.byDifficulty)
+  const getOilCrabConfig = useOilCrabStore(s => s.getConfig)
+
+  const oilCrabConfig = useMemo(() => {
+    void oilCrabRevision
+    void oilCrabByDifficulty
+    return isOilCrab ? getOilCrabConfig(difficulty) : null
+  }, [isOilCrab, difficulty, oilCrabRevision, oilCrabByDifficulty, getOilCrabConfig])
 
   const scopeMode: DamageScopeMode = config.scopeMode ?? 'skills'
   const weakTypeOnly = Boolean(config.weakTypeOnly)
@@ -340,6 +357,11 @@ export function DamagePanel() {
     }),
     [filtered.entries, filtered.window.durationFrames, resolvedBoss.maxHp, resolvedBoss.groggyGauge, weakTypeOnly],
   )
+
+  const oilCrabDamage = useMemo(() => {
+    if (!isOilCrab || !oilCrabConfig || !config.enabled || computing) return null
+    return summarizeOilCrabDamage(filtered.entries, oilCrabConfig, difficulty)
+  }, [isOilCrab, oilCrabConfig, config.enabled, computing, filtered.entries, difficulty])
 
   const distribution = useMemo(
     () => (config.enabled && !computing && probabilityCfg.enabled)
@@ -430,7 +452,13 @@ export function DamagePanel() {
               <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold" style={{ background: 'var(--bg-surface-alt)', color: 'var(--text-secondary)' }}>
                 {scopeMeta.shortLabel}
               </span>
-              {weakTypeOnly && (
+              {isOilCrab && (
+              <p className="text-[11px]" style={{ color: 'var(--accent)' }}>
+                {oilCrabCopy.damage.dualArmorHint} · {oilCrabCopy.defenseSummary}
+              </p>
+            )}
+
+            {weakTypeOnly && (
                 <span className="text-[9px] px-1.5 py-0.5 rounded font-semibold" style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}>
                   计量条{requiredBulletLabel ? `·${requiredBulletLabel}` : ''}
                 </span>
@@ -447,6 +475,34 @@ export function DamagePanel() {
                   P={formatProbability(probResult.probability)}
                 </span>
               )}
+              {oilCrabDamage && oilCrabDamage.blockedEntries.length > 0 && (
+                <span
+                  className="text-[9px] px-1.5 py-0.5 rounded font-semibold"
+                  style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
+                >
+                  {oilCrabCopy.damage.blockedBadge(oilCrabDamage.blockedEntries.length)}
+                </span>
+              )}
+            </div>
+          )}
+
+          {config.enabled && !computing && oilCrabDamage && oilCrabDamage.byPart.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1 mt-1">
+              {oilCrabDamage.byPart.map((item) => {
+                const col = item.armor === 'Unarmed' ? 'var(--type-blue)' : 'var(--type-red)'
+                return (
+                  <span
+                    key={item.part}
+                    className="text-[9px] px-1.5 py-0.5 rounded font-mono"
+                    style={{
+                      background: `color-mix(in srgb, ${col} 12%, var(--bg-surface-alt))`,
+                      color: col,
+                    }}
+                  >
+                    {oilCrabCopy.partsShort[item.part]} {format(item.expected)}
+                  </span>
+                )
+              })}
             </div>
           )}
 
@@ -506,7 +562,7 @@ export function DamagePanel() {
               <span>启用伤害计算</span>
             </label>
             <span className="text-xs px-2 py-0.5 rounded" style={{ background: 'var(--bg-surface-alt)', color: 'var(--text-secondary)' }}>
-              {selectedBoss ? `${selectedBoss.Name} · ${DIFFICULTY_NAMES[difficulty] ?? difficulty}` : '未指定 Boss'} · {ARMOR_LABELS[armor] ?? armor} · {TERRAIN_LABELS[terrain] ?? terrain}
+              {selectedBoss ? `${selectedBoss.Name} · ${DIFFICULTY_NAMES[difficulty] ?? difficulty}` : '未指定 Boss'} · {isOilCrab ? oilCrabCopy.dualArmorShort : (ARMOR_LABELS[armor] ?? armor)} · {TERRAIN_LABELS[terrain] ?? terrain}
             </span>
           </div>
           <button
@@ -556,7 +612,13 @@ export function DamagePanel() {
                   onChange={e => setWeakTypeOnly(e.target.checked)}
                 />
                 <span className="font-semibold">仅统计失衡计量条有效伤害</span>
-                {weakTypeOnly && (
+                {isOilCrab && (
+              <p className="text-[11px]" style={{ color: 'var(--accent)' }}>
+                {oilCrabCopy.damage.dualArmorHint} · {oilCrabCopy.defenseSummary}
+              </p>
+            )}
+
+            {weakTypeOnly && (
                   <span className="text-[11px] font-mono">
                     {requiredBulletLabel
                       ? `${ARMOR_LABELS[armor] ?? armor} / ${requiredBulletLabel}`
@@ -565,6 +627,12 @@ export function DamagePanel() {
                 )}
               </label>
             </div>
+
+            {isOilCrab && (
+              <p className="text-[11px]" style={{ color: 'var(--accent)' }}>
+                {oilCrabCopy.damage.dualArmorHint} · {oilCrabCopy.defenseSummary}
+              </p>
+            )}
 
             {weakTypeOnly && (
               <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
@@ -1294,6 +1362,66 @@ export function DamagePanel() {
                 </div>
               </div>
 
+              {oilCrabDamage && oilCrabDamage.blockedEntries.length > 0 && (
+                <div
+                  role="alert"
+                  className="rounded-lg border p-3 space-y-1.5"
+                  style={{
+                    background: 'var(--danger-soft)',
+                    borderColor: 'color-mix(in srgb, var(--danger) 40%, var(--border))',
+                    color: 'var(--danger)',
+                  }}
+                >
+                  <h3 className="text-xs font-semibold">
+                    {oilCrabCopy.damage.blockedTitle(oilCrabDamage.blockedEntries.length)}
+                  </h3>
+                  <div className="space-y-1 max-h-32 overflow-y-auto text-[11px]">
+                    {oilCrabDamage.blockedEntries.map((item, idx) => (
+                      <div key={idx} className="flex items-center gap-2 flex-wrap font-mono">
+                        <span>{(item.entry.frame / 30).toFixed(2)}s ({item.entry.frame}F)</span>
+                        <span className="font-sans font-medium">{name(item.entry.issuerId)}</span>
+                        <span>[{item.action}]</span>
+                        <span className="font-sans">
+                          {oilCrabCopy.damage.phaseLabel(item.phase)} · {oilCrabCopy.parts[item.part]}
+                        </span>
+                        <span className="font-sans font-semibold">— {item.reason}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {oilCrabDamage && oilCrabDamage.byPart.length > 0 && (
+                <div className="rounded-lg border p-3 space-y-2" style={{ borderColor: 'var(--border)' }}>
+                  <h3 className="text-xs font-semibold">{oilCrabCopy.damage.byPartTitle}</h3>
+                  {oilCrabDamage.byPart.map((item) => {
+                    const col = item.armor === 'Unarmed' ? 'var(--type-blue)' : 'var(--type-red)'
+                    return (
+                      <div key={item.part} className="text-xs">
+                        <div className="flex justify-between items-center mb-1 gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="w-2 h-2 rounded-full" style={{ background: col }} />
+                            <span className="font-medium">{oilCrabCopy.parts[item.part]}</span>
+                            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                              {ARMOR_LABELS[item.armor] ?? item.armor} · {oilCrabCopy.damage.hitsCount(item.count)}
+                            </span>
+                          </span>
+                          <span className="font-mono">
+                            {format(item.expected)}{' '}
+                            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              ({item.share.toFixed(1)}%)
+                            </span>
+                          </span>
+                        </div>
+                        <div className="h-2 rounded overflow-hidden" style={{ background: 'var(--bg-surface-alt)' }}>
+                          <div className="h-full rounded" style={{ width: `${item.share}%`, background: col }} />
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+
               {summary.students.length > 0 && (
                 <div className="rounded-lg border p-3 space-y-2" style={{ borderColor: 'var(--border)' }}>
                   <h3 className="text-xs font-semibold">角色伤害构成</h3>
@@ -1361,6 +1489,11 @@ export function DamagePanel() {
                       const kindLabel = isAa
                         ? `普攻 (${entry.detail ?? 'AA'})`
                         : (SKILL_KIND_LABELS[entry.skillRef.kind] ?? entry.skillRef.kind)
+                      const crab = oilCrabDamage?.entryStates.get(entry)
+                      const resolvedCrabPart = (entry as typeof entry & { crabPart?: CrabPart }).crabPart ?? crab?.part
+                      const crabCol = resolvedCrabPart
+                        ? (OIL_CRAB_PART_ARMOR[resolvedCrabPart] === 'Unarmed' ? 'var(--type-blue)' : 'var(--type-red)')
+                        : undefined
                       return (
                         <tr key={index} className="align-top border-b" style={{ borderColor: 'var(--border-light)' }}>
                           <td className="p-2.5 whitespace-nowrap font-mono">
@@ -1374,6 +1507,35 @@ export function DamagePanel() {
                             <span className="block text-[10px]" style={{ color: isAa ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
                               {kindLabel}{entry.effectType === 'DamageDebuff' ? ' · 持续伤害' : ''}
                             </span>
+                            {crab && (
+                              <div className="flex flex-wrap items-center gap-1 mt-1">
+                                <span
+                                  className="text-[9px] px-1.5 py-px rounded font-medium"
+                                  style={{
+                                    color: crabCol,
+                                    background: `color-mix(in srgb, ${crabCol} 14%, transparent)`,
+                                  }}
+                                >
+                                  {oilCrabCopy.damage.phaseLabel(crab.phase)} · {oilCrabCopy.parts[resolvedCrabPart ?? crab.part]}
+                                </span>
+                                {crab.groggy && (
+                                  <span
+                                    className="text-[9px] px-1 py-px rounded font-medium"
+                                    style={{ background: 'var(--ok-soft)', color: 'var(--ok)' }}
+                                  >
+                                    {oilCrabCopy.damage.groggyTag}
+                                  </span>
+                                )}
+                                {crab.drumBuff && (
+                                  <span
+                                    className="text-[9px] px-1 py-px rounded font-medium"
+                                    style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+                                  >
+                                    {oilCrabCopy.damage.drumTag}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                           </td>
                           {[
                             damage?.status === 'estimated' ? damage.normal : null,
@@ -1389,7 +1551,11 @@ export function DamagePanel() {
                             </td>
                           ))}
                           <td className="p-2.5 min-w-52">
-                            {damage?.status === 'estimated' ? (
+                            {crab?.blocked ? (
+                              <span className="font-medium" style={{ color: 'var(--danger)' }}>
+                                {crab.blocked}
+                              </span>
+                            ) : damage?.status === 'estimated' ? (
                               <details>
                                 <summary className="cursor-pointer" style={{ color: 'var(--accent)' }}>
                                   查看结算因子{damage.warnings.length ? ` (${damage.warnings.length})` : ''}

@@ -10,6 +10,7 @@
  */
 
 import type { SupportedLocale } from '../i18n'
+import { OIL_CRAB_P1_BASE_DEFENSE, OIL_CRAB_P2_BASE_DEFENSE } from '../domain/oilCrab'
 
 export type LocalizedText = Record<SupportedLocale, string>
 
@@ -46,6 +47,10 @@ export interface BossPhaseMeta {
   fixedStartFrame?: number
   /** 可选：确定性转场演出时长（帧） */
   fixedTransitionDurationFrames?: number
+  /** 可选：领域层已核实的阶段基础防御力（覆盖数据库单实体默认防御） */
+  fixedDefense?: number
+  /** 为 true 时不将数据库单实体 P1 的 HP/失衡阈值套用到该阶段（避免虚构后续阶段 HP） */
+  omitDbStats?: boolean
 }
 
 export interface BossSpecialStateTemplate {
@@ -424,12 +429,51 @@ export const BOSS_MECHANICS_PROFILES: Readonly<Record<number, BossMechanicsProfi
   14: {
     bossId: 14,
     pathName: 'drumbarka',
+    knownPhases: [
+      {
+        index: 0,
+        label: {
+          zh: '常规交战（蟹腹 / 左右螯 / 损坏的船体）',
+          en: 'Main Phase (Belly / Claws / Damaged Hull)',
+          ja: '通常戦（蟹腹 / 左右ハサミ / 破損した船体）',
+        },
+        triggerType: 'battle_start',
+        fixedStartFrame: 0,
+        fixedDefense: OIL_CRAB_P1_BASE_DEFENSE,
+      },
+      {
+        index: 1,
+        label: {
+          zh: '转场后阶段（蟹腹 / 钢铁蟹螯 / 起重机虚弱）',
+          en: 'Post-Transition (Belly / Steel Claw / Crane Groggy)',
+          ja: '移行後フェーズ（蟹腹 / 鋼鉄ハサミ / クレーン虚弱）',
+        },
+        triggerType: 'hp_threshold',
+        fixedDefense: OIL_CRAB_P2_BASE_DEFENSE,
+        omitDbStats: true,
+      },
+    ],
     specialStateTemplates: [
       GROGGY_TEMPLATE,
       {
+        id: 'drumbarka-left-claw',
+        kind: 'vulnerable',
+        label: { zh: '左螯窗口 (特殊甲)', en: 'Left Claw Window (Special)', ja: '左ハサミ開放 (特殊装甲)' },
+      },
+      {
+        id: 'drumbarka-right-claw',
+        kind: 'vulnerable',
+        label: { zh: '右螯窗口 (特殊甲)', en: 'Right Claw Window (Special)', ja: '右ハサミ開放 (特殊装甲)' },
+      },
+      {
+        id: 'drumbarka-steel',
+        kind: 'vulnerable',
+        label: { zh: '钢铁蟹螯窗口 (轻甲)', en: 'Steel Claw Window (Light)', ja: '鋼鉄ハサミ開放 (軽装備)' },
+      },
+      {
         id: 'drumbarka-mechanic',
         kind: 'field',
-        label: { zh: '机制状态窗口', en: 'Mechanic Window', ja: 'ギミック状態' },
+        label: { zh: '油桶移除 / 易伤机制', en: 'Drum Removal / Vulnerability', ja: 'ドラム缶除去 / 脆弱' },
       },
     ],
   },

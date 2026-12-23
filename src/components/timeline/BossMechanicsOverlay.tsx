@@ -16,6 +16,7 @@ import {
   getTransitionThemeStyle,
   type BossMechanicsLayerModel,
 } from './bossMechanicsModel'
+import type { OilCrabTimelineMarker } from './oilCrabTimeline'
 
 interface BossMechanicsOverlayProps {
   model: BossMechanicsLayerModel | null
@@ -24,6 +25,8 @@ interface BossMechanicsOverlayProps {
   totalWidth: number
   /** 可选：伤害统计时间窗口，仅用于视觉弱化窗口外区域 */
   damageSlice?: { startFrame: number; endFrame: number } | null
+  /** 可选：Boss 14 油桶蟹事件竖线标记 */
+  oilCrabMarkers?: OilCrabTimelineMarker[]
 }
 
 const RULER_HEIGHT = 42
@@ -34,6 +37,7 @@ export function BossMechanicsOverlay({
   pxPerFrame,
   totalWidth,
   damageSlice,
+  oilCrabMarkers,
 }: BossMechanicsOverlayProps) {
   const theme = useThemeStore((s) => s.resolved)
 
@@ -128,6 +132,20 @@ export function BossMechanicsOverlay({
           />
         )
       })}
+
+      {/* 3.5 油桶蟹破坏 / 目标切换 / 油桶层数参考竖线 */}
+      {oilCrabMarkers && oilCrabMarkers.map((marker) => (
+        <div
+          key={`overlay-${marker.id}`}
+          className="absolute top-0 bottom-0"
+          style={{
+            left: marker.frame * pxPerFrame,
+            width: 0,
+            borderLeft: `1px dotted ${marker.accentColor}`,
+            opacity: marker.kind === 'break' ? 0.55 : 0.35,
+          }}
+        />
+      ))}
 
       {/* 4. 若启用伤害统计时间窗口，轻度压暗窗口外区域以呼应时间裁剪 */}
       {sliceLeftPx != null && sliceRightPx != null && sliceLeftPx > 0 && (

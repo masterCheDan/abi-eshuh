@@ -578,9 +578,12 @@ function buildPhaseSlots(
     })
   }
 
-  // 2) 数据库仅单实体但档案声明了已知多阶段（绝不虚构固定时刻）
+  // 2) 数据库仅单实体但档案声明了已知多阶段（绝不虚构固定时刻或后续阶段 HP）
   if (profile?.knownPhases && profile.knownPhases.length > 0) {
     return profile.knownPhases.map((meta, index) => {
+      const resolvedMaxHp = meta.omitDbStats ? undefined : diffStats?.maxHp
+      const resolvedDefense = meta.fixedDefense ?? (meta.omitDbStats ? undefined : diffStats?.defense)
+      const resolvedGroggy = meta.omitDbStats ? undefined : diffStats?.groggyGauge
       if (index === 0) {
         return {
           phaseIndex: 0,
@@ -590,9 +593,9 @@ function buildPhaseSlots(
           startFrame: 0,
           transitionDurationFrames: 0,
           source: 'data',
-          maxHp: diffStats?.maxHp,
-          defense: diffStats?.defense,
-          groggyGauge: diffStats?.groggyGauge,
+          maxHp: resolvedMaxHp,
+          defense: resolvedDefense,
+          groggyGauge: resolvedGroggy,
         }
       }
       const manual = calByPhase.get(index)
@@ -605,9 +608,9 @@ function buildPhaseSlots(
           startFrame: manual.startFrame,
           transitionDurationFrames: manual.durationFrames ?? 0,
           source: 'manual',
-          maxHp: diffStats?.maxHp,
-          defense: diffStats?.defense,
-          groggyGauge: diffStats?.groggyGauge,
+          maxHp: resolvedMaxHp,
+          defense: resolvedDefense,
+          groggyGauge: resolvedGroggy,
         }
       }
       if (typeof meta.fixedStartFrame === 'number') {
@@ -619,9 +622,9 @@ function buildPhaseSlots(
           startFrame: meta.fixedStartFrame,
           transitionDurationFrames: meta.fixedTransitionDurationFrames ?? 0,
           source: 'data',
-          maxHp: diffStats?.maxHp,
-          defense: diffStats?.defense,
-          groggyGauge: diffStats?.groggyGauge,
+          maxHp: resolvedMaxHp,
+          defense: resolvedDefense,
+          groggyGauge: resolvedGroggy,
         }
       }
       return {
@@ -632,9 +635,9 @@ function buildPhaseSlots(
         startFrame: null,
         transitionDurationFrames: 0,
         source: 'missing',
-        maxHp: diffStats?.maxHp,
-        defense: diffStats?.defense,
-        groggyGauge: diffStats?.groggyGauge,
+        maxHp: resolvedMaxHp,
+        defense: resolvedDefense,
+        groggyGauge: resolvedGroggy,
       }
     })
   }

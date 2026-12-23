@@ -5,6 +5,7 @@ import { useBossStore } from '../../stores/useBossStore'
 import { useSquadStore } from '../../stores/useSquadStore'
 import { useDamageStore } from '../../stores/useDamageStore'
 import { useUiStore } from '../../stores/useUiStore'
+import { OIL_CRAB_BOSS_ID, useOilCrabStore } from '../../stores/useOilCrabStore'
 import { resolveDamageFrameWindow } from '../../engine/system/damageSummary'
 import { rules } from '../../domain/rules/GameRules'
 import { scheduleNsBlocks } from '../../utils/nsSchedule'
@@ -30,6 +31,7 @@ import {
   upsertSpecialStateCalibration,
   type BossDifficultyCalibration,
 } from './bossMechanicsModel'
+import { buildOilCrabTimelineVisuals } from './oilCrabTimeline'
 import { SimulationErrorPanel } from './SimulationErrorPanel'
 import { TimelineRuler } from './TimelineRuler'
 import { useI18n, tpl } from '../../i18n'
@@ -66,6 +68,11 @@ export function Timeline() {
   const [showBossCalibration, setShowBossCalibration] = useState(false)
   const [calibrationRevision, setCalibrationRevision] = useState(0)
 
+  const oilCrabRevision = useOilCrabStore((s) => s.revision)
+  const oilCrabByDifficulty = useOilCrabStore((s) => s.byDifficulty)
+  const getOilCrabConfig = useOilCrabStore((s) => s.getConfig)
+  const syncOilCrabFromBoss = useOilCrabStore((s) => s.syncFromBossCalibration)
+
   const handleJumpToFrame = (frame: number) => {
     setHighlightedFrame(frame)
     setTimeout(() => setHighlightedFrame(null), 1500)
@@ -97,21 +104,38 @@ export function Timeline() {
 
   const bossCalibration: BossDifficultyCalibration | null = useMemo(() => {
     void calibrationRevision
+    void oilCrabRevision
     if (!selectedBoss) return null
     return getBossCalibration(selectedBoss.Id, selectedDifficulty)
-  }, [selectedBoss, selectedDifficulty, calibrationRevision])
+  }, [selectedBoss, selectedDifficulty, calibrationRevision, oilCrabRevision])
 
-  const bossMechanicsModel = useMemo(
-    () =>
-      resolveBossMechanicsLayer({
-        boss: selectedBoss,
-        difficulty: selectedDifficulty,
-        totalFrames,
-        locale,
-        calibration: bossCalibration,
-      }),
-    [selectedBoss, selectedDifficulty, totalFrames, locale, bossCalibration],
+  const studentNameMap = useMemo(
+    () => new Map(activeLanes.filter((l) => l.student).map((l) => [l.student!.Id, l.student!.Name])),
+    [activeLanes],
   )
+
+  const oilCrabVisuals = useMemo(() => {
+    void oilCrabRevision
+    void oilCrabByDifficulty
+    if (selectedBoss?.Id !== OIL_CRAB_BOSS_ID) return null
+    const cfg = getOilCrabConfig(selectedDifficulty)
+    return buildOilCrabTimelineVisuals(cfg, totalFrames, locale, studentNameMap)
+  }, [selectedBoss, selectedDifficulty, totalFrames, locale, studentNameMap, oilCrabRevision, oilCrabByDifficulty, getOilCrabConfig])
+
+  const bossMechanicsModel = useMemo(() => {
+    const base = resolveBossMechanicsLayer({
+      boss: selectedBoss,
+      difficulty: selectedDifficulty,
+      totalFrames,
+      locale,
+      calibration: bossCalibration,
+    })
+    if (!base || !oilCrabVisuals || oilCrabVisuals.windowStates.length === 0) return base
+    const mergedStates = [...base.specialStates, ...oilCrabVisuals.windowStates].sort(
+      (a, b) => a.startFrame - b.startFrame || a.endFrame - b.endFrame,
+    )
+    return { ...base, specialStates: mergedStates }
+  }, [selectedBoss, selectedDifficulty, totalFrames, locale, bossCalibration, oilCrabVisuals])
 
   const toggleBossMechanics = () => {
     setShowBossMechanics((prev) => {
@@ -371,18 +395,21 @@ export function Timeline() {
             pxPerFrame={pxPerFrame}
             totalWidth={totalWidth}
             damageSlice={damageSlice}
+            oilCrabMarkers={oilCrabVisuals?.markers}
           />
           <TimelineRuler totalFrames={totalFrames} pxPerFrame={pxPerFrame} damageSlice={damageSlice} />
           <CostTrack pxPerFrame={pxPerFrame} totalWidth={totalWidth} />
           <BossTrack
             totalWidth={totalWidth}
             totalFrames={totalFrames}
+            bossId={selectedBoss?.Id}
             bossName={selectedBoss?.Name}
             armorType={selectedBoss?.ArmorType}
             pxPerFrame={pxPerFrame}
             mechanicsModel={bossMechanicsModel}
             showMechanics={showBossMechanics}
             onOpenCalibration={() => setShowBossCalibration(true)}
+            oilCrabMarkers={oilCrabVisuals?.markers}
           />
 
           {lanes.map((lane) => {
@@ -448,10 +475,12 @@ export function Timeline() {
           onSaveTransition={(transition) => {
             upsertPhaseTransitionCalibration(selectedBoss.Id, selectedDifficulty, transition)
             setCalibrationRevision((r) => r + 1)
+            if (selectedBoss.Id === OIL_CRAB_BOSS_ID) syncOilCrabFromBoss(selectedDifficulty)
           }}
           onRemoveTransition={(phaseIndex) => {
             removePhaseTransitionCalibration(selectedBoss.Id, selectedDifficulty, phaseIndex)
             setCalibrationRevision((r) => r + 1)
+            if (selectedBoss.Id === OIL_CRAB_BOSS_ID) syncOilCrabFromBoss(selectedDifficulty)
           }}
           onSaveSpecialState={(state) => {
             upsertSpecialStateCalibration(selectedBoss.Id, selectedDifficulty, state)
@@ -464,6 +493,7 @@ export function Timeline() {
           onResetAll={() => {
             clearBossCalibration(selectedBoss.Id, selectedDifficulty)
             setCalibrationRevision((r) => r + 1)
+            if (selectedBoss.Id === OIL_CRAB_BOSS_ID) syncOilCrabFromBoss(selectedDifficulty)
           }}
           onClose={() => setShowBossCalibration(false)}
         />

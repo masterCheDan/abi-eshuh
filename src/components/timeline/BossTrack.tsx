@@ -9,6 +9,8 @@
 import { useMemo } from 'react'
 import { useI18n } from '../../i18n'
 import { useThemeStore } from '../../stores/useThemeStore'
+import { OIL_CRAB_BOSS_ID } from '../../stores/useOilCrabStore'
+import { getOilCrabI18n } from '../boss-panel/oilCrabI18n'
 import { getBossMechanicsI18n } from './bossMechanicsI18n'
 import {
   bandPixelMetrics,
@@ -18,10 +20,13 @@ import {
   getTransitionThemeStyle,
   type BossMechanicsLayerModel,
 } from './bossMechanicsModel'
+import type { OilCrabTimelineMarker } from './oilCrabTimeline'
 
 interface BossTrackProps {
   totalWidth: number
   totalFrames: number
+  /** Boss ID */
+  bossId?: number
   /** Boss 名称 (无则隐藏轨道) */
   bossName?: string
   /** Boss 护甲类型 */
@@ -34,6 +39,8 @@ interface BossTrackProps {
   showMechanics?: boolean
   /** 打开手动标定弹窗 */
   onOpenCalibration?: () => void
+  /** Boss 14 油桶蟹轨道标记 */
+  oilCrabMarkers?: OilCrabTimelineMarker[]
 }
 
 const DEFAULT_TRACK_HEIGHT = 24
@@ -58,27 +65,35 @@ const ARMOR_LABELS: Record<string, string> = {
 export function BossTrack({
   totalWidth,
   totalFrames,
+  bossId,
   bossName,
   armorType,
   pxPerFrame,
   mechanicsModel,
   showMechanics = true,
   onOpenCalibration,
+  oilCrabMarkers,
 }: BossTrackProps) {
   const { locale, t } = useI18n()
   const theme = useThemeStore((s) => s.resolved)
   const copy = useMemo(() => getBossMechanicsI18n(locale), [locale])
+  const oilCrabCopy = useMemo(() => getOilCrabI18n(locale), [locale])
   const durationSec = useMemo(() => totalFrames / 30, [totalFrames])
 
   if (!bossName) {
     return null
   }
 
+  const isOilCrab = bossId === OIL_CRAB_BOSS_ID
   const effectivePxPerFrame = pxPerFrame ?? (totalFrames > 0 ? totalWidth / totalFrames : 2)
   const renderMechanics = Boolean(showMechanics && mechanicsModel && mechanicsModel.phases.length > 0)
   const trackHeight = renderMechanics ? MECHANICS_TRACK_HEIGHT : DEFAULT_TRACK_HEIGHT
   const bgColor = armorType ? (ARMOR_COLORS[armorType] ?? 'rgba(107,114,128,0.06)') : 'rgba(107,114,128,0.06)'
-  const armorLabel = armorType ? (t.armor[armorType as keyof typeof t.armor] ?? ARMOR_LABELS[armorType] ?? armorType) : ''
+  const armorLabel = isOilCrab
+    ? oilCrabCopy.dualArmorShort
+    : armorType
+      ? (t.armor[armorType as keyof typeof t.armor] ?? ARMOR_LABELS[armorType] ?? armorType)
+      : ''
   const transitionStyle = getTransitionThemeStyle(theme)
 
   const uncalibratedCount = mechanicsModel?.uncalibratedPhaseCount ?? 0
@@ -136,12 +151,16 @@ export function BossTrack({
                 2,
               )
               const palette = getPhaseThemeStyle(phase.phaseIndex, theme)
+              const badge = copy.phaseBadge(phase.phaseIndex)
+              const displayName = phase.name.startsWith(`${badge} `)
+                ? phase.name.slice(badge.length + 1)
+                : phase.name
               const timeRange = copy.tooltip.phaseRange(
                 formatFramesToTime(phase.originalStartFrame),
                 formatFramesToTime(phase.originalEndFrame),
               )
               const tooltipParts = [
-                `${copy.phaseBadge(phase.phaseIndex)} ${phase.name} (${timeRange})`,
+                `${badge} ${displayName} (${timeRange})`,
                 phase.maxHp != null ? `${copy.tooltip.hp}: ${phase.maxHp.toLocaleString()}` : null,
                 phase.defense != null ? `${copy.tooltip.def}: ${phase.defense}` : null,
                 phase.source === 'manual' ? copy.tooltip.sourceManual : copy.tooltip.sourceData,
@@ -170,11 +189,11 @@ export function BossTrack({
                         className="text-[9px] font-mono font-semibold px-1 rounded shrink-0 leading-tight"
                         style={{ background: palette.badgeBg, color: palette.badgeText }}
                       >
-                        {copy.phaseBadge(phase.phaseIndex)}
+                        {badge}
                       </span>
                       {labelMode === 'full' && (
                         <span className="text-[10px] font-medium truncate" style={{ color: 'var(--text-primary)' }}>
-                          {phase.name}
+                          {displayName}
                         </span>
                       )}
                     </div>
@@ -277,6 +296,30 @@ export function BossTrack({
                 </div>
               )
             })}
+
+            {/* Boss 14 油桶蟹事件标点（破坏 / 目标切换 / 油桶层数） */}
+            {isOilCrab && oilCrabMarkers && oilCrabMarkers.map((marker) => (
+              <div
+                key={marker.id}
+                title={marker.tooltip}
+                className="absolute top-0 bottom-0 z-[4] pointer-events-auto"
+                style={{
+                  left: marker.frame * effectivePxPerFrame,
+                  borderLeft: `1.5px solid ${marker.accentColor}`,
+                }}
+              >
+                <span
+                  className="absolute top-0.5 left-0.5 text-[8px] font-mono px-1 rounded whitespace-nowrap leading-tight"
+                  style={{
+                    background: theme === 'light' ? 'rgba(255,255,255,0.92)' : 'rgba(14,25,35,0.92)',
+                    color: marker.accentColor,
+                    border: `1px solid color-mix(in srgb, ${marker.accentColor} 45%, transparent)`,
+                  }}
+                >
+                  {marker.shortLabel}
+                </span>
+              </div>
+            ))}
 
             {/* 右侧 Boss 概览角标 */}
             <div

@@ -16,6 +16,7 @@ import { currentPlanSnapshot } from './currentPlan'
 import { scheduleSimulation } from './simulationTransaction'
 import { alignNsScheduling, useNsSchedulingStore } from './useNsSchedulingStore'
 import { useDamageStore } from './useDamageStore'
+import { OIL_CRAB_BOSS_ID, useOilCrabStore } from './useOilCrabStore'
 
 const TERRAIN_INDEX: Record<string, number> = { Street: 0, Outdoor: 1, Indoor: 2 }
 
@@ -50,6 +51,11 @@ export const useSimulationStore = create<SimulationStore>((set) => {
       Object.entries(studentDb).map(([k, v]) => [parseInt(k), v]),
     )
 
+    const bossId = bossState.selectedBossId || undefined
+    const oilCrab = bossId === OIL_CRAB_BOSS_ID
+      ? useOilCrabStore.getState().getConfig(bossState.selectedDifficulty)
+      : undefined
+
     const result = runSimulation({
       damage: useDamageStore.getState().config,
       maxFrame: currentPlanSnapshot().env.maxFrame,
@@ -57,11 +63,12 @@ export const useSimulationStore = create<SimulationStore>((set) => {
       students,
       slotLevels,
       deckOrder,
-      bossId: bossState.selectedBossId || undefined,
+      bossId,
       difficulty: bossState.selectedDifficulty,
       armorType: bossState.selectedArmorType,
       terrain: TERRAIN_INDEX[bossState.selectedTerrain] ?? 0,
       nsScheduling: alignNsScheduling(useNsSchedulingStore.getState().config, lanes.map(lane => lane.student?.Id ?? null)),
+      ...(oilCrab ? { oilCrab } : {}),
     })
     set({ result, computing: false })
   }
@@ -93,6 +100,18 @@ export const useSimulationStore = create<SimulationStore>((set) => {
       if (debounceTimer) clearTimeout(debounceTimer)
       set({ computing: true })
       debounceTimer = setTimeout(doSimulate, 200)
+    })
+  })
+
+  // 油桶蟹（Boss 14）独立校准变更时立即重算
+  useOilCrabStore.subscribe(() => {
+    if (useBossStore.getState().selectedBossId !== OIL_CRAB_BOSS_ID) return
+    scheduleSimulation(() => {
+      if (debounceTimer) {
+        clearTimeout(debounceTimer)
+        debounceTimer = null
+      }
+      doSimulate()
     })
   })
 

@@ -6,6 +6,8 @@ import { exportNaturalLanguage, exportCostBased } from '../../utils/planExport'
 import { exportPlanSnapshot } from '../../utils/planTransfer'
 import { currentPlanSnapshot } from '../../stores/currentPlan'
 import { useBossStore } from '../../stores/useBossStore'
+import { OIL_CRAB_BOSS_ID } from '../../stores/useOilCrabStore'
+import { getOilCrabI18n } from '../boss-panel/oilCrabI18n'
 import { IconCheck } from '../common/Icons'
 
 interface ExportDialogProps {
@@ -15,11 +17,13 @@ interface ExportDialogProps {
 type ExportMode = 'natural' | 'natural_cost' | 'share'
 
 export function ExportDialog({ onClose }: ExportDialogProps) {
-  const { t } = useI18n()
+  const { locale, t } = useI18n()
+  const oilCrabCopy = getOilCrabI18n(locale)
   const lanes = useTimelineStore((s) => s.lanes)
   const squadSlots = useSquadStore((s) => s.config.slots)
   useSquadStore((s) => s.deckOrder)
-  useBossStore((s) => s)
+  const bossState = useBossStore((s) => s)
+  const selectedBossId = bossState.selectedBossId
   useTimelineStore((s) => s.frameLimit)
   useTimelineStore((s) => s.suggestions)
   const overlayRef = useRef<HTMLDivElement>(null)
@@ -90,9 +94,16 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
         </div>
 
         {mode === 'share' && (
-          <p className="px-4 pt-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
-            包含编队养成、自动 NS 调度与伤害计算参数（旧版客户端导入时将忽略扩展字段）。
-          </p>
+          <div className="px-4 pt-2.5 space-y-1">
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              包含编队养成、自动 NS 调度与伤害计算参数（旧版客户端导入时将忽略扩展字段）。
+            </p>
+            {selectedBossId === OIL_CRAB_BOSS_ID && (
+              <p className="text-[11px] font-medium" style={{ color: 'var(--warn)' }}>
+                {oilCrabCopy.shareCodeNotice}
+              </p>
+            )}
+          </div>
         )}
         {output.error && (
           <p role="alert" className="mx-4 mt-2.5 px-3 py-2 rounded-lg text-xs" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}>
