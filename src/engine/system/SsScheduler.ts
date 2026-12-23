@@ -17,7 +17,7 @@ interface Channel {
 }
 
 const attackRules = new Set<SsRule>([
-  'attack_count', 'form_attack', 'during_form', 'after_reload', 'reload', 'during_reload',
+  'attack_count', 'form_attack', 'during_form', 'after_reload', 'reload', 'during_reload', 'reload_enhanced_bullet',
   'attack', 'armor_attack', 'boss_attack',
   'debuff_attack', 'debuff_count_attack', 'cc_attack', 'poison_attack',
 ])

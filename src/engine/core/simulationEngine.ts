@@ -213,6 +213,8 @@ export class SimulationEngine {
     const debt: { current: { studentId: number; skillRef: SkillRef } | null } = { current: null }
     effects.setEnhancedBullet(!acceptedIntents.some(i => i.issuerId === 10075
       && (i.type === 'SS_TRIGGER' || i.skillRef?.kind === 'extra_passive')))
+    effects.setReloadEnhanced(!acceptedIntents.some(i => i.issuerId === 10099
+      && (i.type === 'SS_TRIGGER' || i.skillRef?.kind === 'extra_passive')))
     const ssScheduler = new SsScheduler(this.formation, this.students, acceptedIntents, effects, runtimes, this.env)
     if ([...runtimes.keys()].some(slot => nsScheduler.wantsAttack(slot) || ssScheduler.tracksAttacks(slot))) {
       effects.enableAttackTracking(this.students, this.formation, this.env)

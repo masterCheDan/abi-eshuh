@@ -43,9 +43,11 @@ export class StudentEffectSystem {
   private normalAttacks?: NormalAttackDamageTracker
 
   private enhancedBullet: boolean
+  private reloadEnhanced: boolean
 
-  constructor(students: Map<number, Student>, formation: Formation, env: BattleEnv, enhancedBullet = true) {
+  constructor(students: Map<number, Student>, formation: Formation, env: BattleEnv, enhancedBullet = true, reloadEnhanced = true) {
     this.enhancedBullet = enhancedBullet
+    this.reloadEnhanced = reloadEnhanced
     this.executor = new EffectExecutor(this.state, students, formation, env)
     this.scheduler = new EffectScheduler(this.state, students, formation, this.executor)
     this.state.onBeforeApply = pending => this.scheduler.beforeApply(pending)
@@ -61,7 +63,7 @@ export class StudentEffectSystem {
 
   enableAttackTracking(students: Map<number, Student>, formation: Formation, env: BattleEnv): NormalAttackDamageTracker {
     return this.normalAttacks ??= new NormalAttackDamageTracker({
-      students, formation, env, enhancedBullet: this.enhancedBullet, active: this.state.active, castCounts: this.state.castCounts,
+      students, formation, env, enhancedBullet: this.enhancedBullet, reloadEnhanced: this.reloadEnhanced, active: this.state.active, castCounts: this.state.castCounts,
       preBattleByStudent: this.executor.getPreBattleStats(),
     })
   }
@@ -69,6 +71,11 @@ export class StudentEffectSystem {
   setEnhancedBullet(enabled: boolean): void {
     this.enhancedBullet = enabled
     this.normalAttacks?.setEnhancedBullet(enabled)
+  }
+
+  setReloadEnhanced(enabled: boolean): void {
+    this.reloadEnhanced = enabled
+    this.normalAttacks?.setReloadEnhanced(enabled)
   }
 
   observeActions(onApplied: (audit: EffectAuditRecord) => void, onControlChanged: (frame: number) => void): void {

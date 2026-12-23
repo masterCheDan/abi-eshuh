@@ -34,6 +34,7 @@ interface AaSlotState {
   ignoreDelayEffectId: number
   ignoreDelayUsed: number
   attackNumber: number
+  reloadEnhancedReady: boolean
 }
 
 export interface AttackCompletion {
@@ -107,6 +108,7 @@ export class NormalAttackDamageTracker {
   private readonly active: readonly ActiveEffect[]
   private readonly preBattleByStudent?: ReadonlyMap<number, PreBattleStudentStats>
   private enhancedBullet: boolean
+  private reloadEnhanced: boolean
 
   constructor(input: {
     students: Map<number, Student>
@@ -116,6 +118,7 @@ export class NormalAttackDamageTracker {
     castCounts?: ReadonlyMap<string, number>
     preBattleByStudent?: ReadonlyMap<number, PreBattleStudentStats>
     enhancedBullet?: boolean
+    reloadEnhanced?: boolean
   }) {
     this.students = input.students
     this.formation = input.formation
@@ -123,6 +126,7 @@ export class NormalAttackDamageTracker {
     this.active = input.active
     this.preBattleByStudent = input.preBattleByStudent
     this.enhancedBullet = input.enhancedBullet === true
+    this.reloadEnhanced = input.reloadEnhanced === true
 
     for (let slotIndex = 0; slotIndex < input.formation.slots.length; slotIndex++) {
       const studentId = input.formation.slots[slotIndex]
@@ -149,12 +153,20 @@ export class NormalAttackDamageTracker {
         ignoreDelayEffectId: -1,
         ignoreDelayUsed: 0,
         attackNumber: 0,
+        reloadEnhancedReady: false,
       })
     }
   }
 
   setEnhancedBullet(enabled: boolean): void {
     this.enhancedBullet = enabled
+  }
+
+  setReloadEnhanced(enabled: boolean): void {
+    this.reloadEnhanced = enabled
+    if (!enabled) {
+      for (const aa of this.states) aa.reloadEnhancedReady = false
+    }
   }
 
   // Complete an uninterrupted shot before same-frame casts. A windup or follow
@@ -175,6 +187,7 @@ export class NormalAttackDamageTracker {
     if (amount === 'refill') {
       aa.ammoRemaining = Math.max(student.AmmoCost, resolveCombatStat([student.Ammo, 0, 1, 0], 'AmmoCount', snapshotDamageStats(this.active, student.Id)))
       aa.shotIndex = 0
+      if (aa.studentId === 10099 && this.reloadEnhanced) aa.reloadEnhancedReady = true
     } else aa.ammoRemaining = amount === 'empty' ? 0 : Math.max(0, aa.ammoRemaining - amount)
     return aa.ammoRemaining
   }
@@ -250,6 +263,7 @@ export class NormalAttackDamageTracker {
       if (aa.phase !== 'attack_windup' && aa.ammoRemaining < ammoCost) {
         aa.ammoRemaining = maxAmmo
         aa.shotIndex = 0
+        if (student.Id === 10099 && this.reloadEnhanced) aa.reloadEnhancedReady = true
         aa.phase = 'reload'
         aa.phaseEndFrame = frame + Math.max(1, scaleDuration(frames.AttackReloadDuration, speedMod))
         onReload?.(aa.slotIndex, aa.phaseEndFrame - frame)
@@ -280,7 +294,9 @@ export class NormalAttackDamageTracker {
         aa.shotAmmoAfter = aa.ammoRemaining
         aa.shotIndex++
         aa.attackNumber++
-        this.recordNormalAttackHit(aa, student, branch, buffs, frame)
+        const useReloadEnhanced = student.Id === 10099 && aa.reloadEnhancedReady && this.reloadEnhanced
+        if (useReloadEnhanced) aa.reloadEnhancedReady = false
+        this.recordNormalAttackHit(aa, student, branch, buffs, frame, useReloadEnhanced)
         aa.shotHit = frame
         aa.shotForm = !!buffs.$FormChange
         onHit?.({ slot: aa.slotIndex, attackNumber: aa.attackNumber, form: aa.shotForm })
@@ -323,10 +339,12 @@ export class NormalAttackDamageTracker {
     branch: NormalAttack,
     attackerBuffs: Record<string, number>,
     frame: number,
+    useReloadEnhanced = false,
   ): void {
     const config = this.env.damage
     if (!config?.enabled) return
-    const enhanced = this.enhancedBullet && student.Id === 10075 && aa.attackNumber % 3 === 0
+    const enhanced = (this.enhancedBullet && student.Id === 10075 && aa.attackNumber % 3 === 0)
+      || useReloadEnhanced
     const effects = enhanced ? student.Skills.EP.Effects : branch.Effects ?? []
     if (effects.length === 0) return
 

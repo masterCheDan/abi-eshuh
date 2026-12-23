@@ -85,9 +85,22 @@ export class SkillValidator {
     if (intent.trigger?.conditionEndFrame != null && intent.trigger.conditionEndFrame < intent.frame) return 'condition end frame precedes trigger'
     if (skill.effects.some(e => e.Duration != null && e.Duration < 0) && intent.trigger?.source === 'manual' && intent.trigger.conditionEndFrame == null) return 'conditional effect requires an end frame'
     if (skill.ref.kind === 'extra_ex' && !allowExtraEx && !this.hasFormChange(intent.issuerId, active)) return 'extra EX requires an active FormChange state'
+    let skillLevelCount = 0
+    let skillLevelMatched = 0
+    let firstSkillLevelFailure: string | null = null
     for (const effect of skill.effects) {
-      const failure = effect.Condition ? this.validateCondition(effect.Condition, caster, selectedTargets, skill, active) : null
-      if (failure) return failure
+      if (!effect.Condition) continue
+      const failure = this.validateCondition(effect.Condition, caster, selectedTargets, skill, active)
+      if ((effect.Condition as { Type?: string }).Type === 'SkillLevel') {
+        skillLevelCount++
+        if (!failure) skillLevelMatched++
+        else firstSkillLevelFailure ??= failure
+      } else if (failure) {
+        return failure
+      }
+    }
+    if (skillLevelCount > 0 && skillLevelMatched === 0 && skillLevelCount === skill.effects.length) {
+      return firstSkillLevelFailure
     }
     return null
   }
@@ -127,7 +140,16 @@ export class SkillValidator {
     const within = (actual: number, value: unknown) => { const v = Array.isArray(value) ? value : [value, value]; return actual >= Number(v[0] ?? 0) && actual <= Number(v[1] ?? v[0] ?? Number.POSITIVE_INFINITY) }
     if (c.Type === 'BuffCount') return within(active.filter(a => a.targetId === runtime.studentId && a.key === (c.Parameter ?? '')).reduce((sum, a) => sum + a.stacks, 0), c.Value) ? null : `BuffCount ${c.Parameter ?? ''} not in range`
     if (c.Type === 'Special') { const exists = (runtime.specialStacks[c.Parameter ?? ''] ?? 0) > 0; return exists === (c.Value !== false) ? null : `Special ${c.Parameter ?? ''} condition not met` }
-    if (c.Type === 'SkillLevel') return within(skill.level, c.Value) ? null : `SkillLevel ${skill.level} not in range`
+    if (c.Type === 'SkillLevel') {
+      const level = c.Parameter === 'Ex'
+        ? (this.formation.skillLevels?.[runtime.slotIndex] ?? 5)
+        : c.Parameter === 'Public'
+          ? (this.formation.publicSkillLevels?.[runtime.slotIndex] ?? 10)
+          : c.Parameter === 'ExtraPassive'
+            ? (this.formation.passiveSkillLevels?.[runtime.slotIndex] ?? 10)
+            : skill.level
+      return within(level, c.Value) ? null : `SkillLevel ${level} not in range`
+    }
     if (c.Type === 'TargetProp') {
       const id = targetIds.find((target): target is number => typeof target === 'number' && target !== -1)
       const source = id == null ? { ArmorType: this.env.armorType } : this.students.get(id)

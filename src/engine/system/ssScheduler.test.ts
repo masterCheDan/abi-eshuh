@@ -567,3 +567,147 @@ it('automates real student 10130 full-auto form NS/SS cycle, enhancement consump
   expect(v1Run.result.nsScheduling.records).toEqual([])
   expect(v1Run.result.nsScheduling.slots[0]).toMatchObject({ mode: 'manual', eligible: false })
 })
+
+it('handles real student 10099 opening safety, natural/EX/NS reload replacement, ExtraPassive level branching, manual override and damage toggle', () => {
+  expect(ssSchedulingRule(10099)).toBe('reload_enhanced_bullet')
+  expect(rules.nsScheduling.eligibility(db[10099], 0, 1).eligible).toBe(false)
+  expect(rules.nsScheduling.eligibility(db[10099], 0, 2).eligible).toBe(false)
+
+  const make10099 = (ssLevel: number, maxFrame: number, withDamage = false, intents: Intent[] = []): SimulationInput => {
+    const battle = baselineBattle(4)
+    battle.formation.slots = [10099, 900001, 900002, 900003]
+    battle.formation.gearLevels = [0, 0, 0, 0]
+    battle.formation.skillLevels = [5, 5, 5, 5]
+    battle.formation.publicSkillLevels = [10, 10, 10, 10]
+    battle.formation.passiveSkillLevels = [ssLevel, 10, 10, 10]
+    battle.students = new Map([
+      [10099, structuredClone(db[10099])],
+      [900001, baselineStudent(900001)],
+      [900002, baselineStudent(900002)],
+      [900003, baselineStudent(900003)],
+    ])
+    battle.env.maxFrame = maxFrame
+    if (withDamage) {
+      const cfg = defaultDamageConfig()
+      battle.env.damage = { ...cfg, enabled: true, enemy: { ...cfg.enemy, defense: 1000 } }
+    }
+    return { ...battle, intents }
+  }
+
+  // 1) Natural reload only: F0 applies opening ATK + IgnoreDefense without follow-up damage;
+  //    AA #1..#5 are normal (no opening false trigger), natural reload arms AA #6 (F572) as unique EP replacement, AA #7 returns to normal.
+  const noDamageBase = run(make10099(5, 750, false))
+  expect(noDamageBase.result.normalAttackLedger).toBeUndefined()
+  expect(noDamageBase.result.actionLogs.some(a => a.actionType === 'SS')).toBe(false)
+  expect(noDamageBase.applied.filter(r => r.issuerId === 10099 && r.frame === 0).some(r => r.effectType === 'Damage')).toBe(false)
+  expect(noDamageBase.result.effectLedger.some(e => e.issuerId === 10099 && e.skillRef.kind === 'extra_passive')).toBe(false)
+
+  const lv5Natural = run(make10099(5, 750, true))
+  expect(lv5Natural.result.actionLogs).toEqual(noDamageBase.result.actionLogs)
+  expect(lv5Natural.result.actionEvents).toEqual(noDamageBase.result.actionEvents)
+  expect(lv5Natural.result.effectAudit).toEqual(noDamageBase.result.effectAudit)
+  expect(lv5Natural.result.effectLedger.map(e => { const copy = { ...e }; delete copy.damage; return copy })).toEqual(noDamageBase.result.effectLedger)
+
+  const lv5Scale = db[10099].Skills.EP.Effects[1].Scale![4]
+  const lv10Scale = db[10099].Skills.EP.Effects[1].Scale![9]
+  const naturalShots = lv5Natural.result.normalAttackLedger!.filter(e => e.issuerId === 10099)
+  expect(naturalShots.map(e => e.frame)).toEqual([35, 137, 239, 341, 443, 572, 674])
+  expect(naturalShots.map(e => [e.skillRef.kind, e.effectIndex, e.value, e.hits])).toEqual([
+    ['public', 0, 10000, 6],
+    ['public', 0, 10000, 6],
+    ['public', 0, 10000, 6],
+    ['public', 0, 10000, 6],
+    ['public', 0, 10000, 6],
+    ['extra_passive', 1, lv5Scale, 3],
+    ['public', 0, 10000, 6],
+  ])
+  expect(naturalShots.every(e => e.damage?.status === 'estimated')).toBe(true)
+
+  // 2) Manual NS (F200) and EX (F700): pass SkillLevel validation, execute only the matching ExtraPassive branch,
+  //    perform instant reload, and uniquely replace the very next AA (F335 after NS, F925 after EX).
+  const skillIntents: Intent[] = [
+    ns(10099, 200, [-1]),
+    { ...baselineEx('hoshino-ex', 700, 10099), targetIds: [-1] },
+  ]
+  const lv5SkillsNoDmg = run(make10099(5, 1100, false, structuredClone(skillIntents)))
+  const lv5Skills = run(make10099(5, 1100, true, structuredClone(skillIntents)))
+  const lv10Skills = run(make10099(10, 1100, true, structuredClone(skillIntents)))
+
+  // Damage toggle invariance with EX/NS present.
+  expect(lv5Skills.result.actionLogs).toEqual(lv5SkillsNoDmg.result.actionLogs)
+  expect(lv5Skills.result.actionEvents).toEqual(lv5SkillsNoDmg.result.actionEvents)
+  expect(lv5Skills.result.effectAudit).toEqual(lv5SkillsNoDmg.result.effectAudit)
+  expect(lv5Skills.result.effectLedger.map(e => { const copy = { ...e }; delete copy.damage; return copy })).toEqual(lv5SkillsNoDmg.result.effectLedger)
+
+  // ExtraPassive branch selection on EX (2 effects, not 4) and NS (1 effect, not 2).
+  const lv5NsLedger = lv5Skills.result.effectLedger.filter(e => e.issuerId === 10099 && e.skillRef.kind === 'public')
+  const lv10NsLedger = lv10Skills.result.effectLedger.filter(e => e.issuerId === 10099 && e.skillRef.kind === 'public')
+  expect(lv5NsLedger.map(e => e.effectIndex)).toEqual([0])
+  expect(lv10NsLedger.map(e => e.effectIndex)).toEqual([1])
+
+  const lv5ExLedger = lv5Skills.result.effectLedger.filter(e => e.issuerId === 10099 && e.skillRef.kind === 'ex')
+  const lv10ExLedger = lv10Skills.result.effectLedger.filter(e => e.issuerId === 10099 && e.skillRef.kind === 'ex')
+  expect(lv5ExLedger.map(e => e.effectIndex)).toEqual([0, 1])
+  expect(lv10ExLedger.map(e => e.effectIndex)).toEqual([2, 3])
+
+  // Instant reload after NS (F200 -> F335) and EX (F700 -> F925) uniquely replaces the next AA at actual SS level.
+  const lv5SkillsAa = lv5Skills.result.normalAttackLedger!.filter(e => e.issuerId === 10099)
+  const lv10SkillsAa = lv10Skills.result.normalAttackLedger!.filter(e => e.issuerId === 10099)
+  expect(lv5SkillsAa.map(e => [e.frame, e.skillRef.kind, e.effectIndex, e.value])).toEqual([
+    [35, 'public', 0, 10000],
+    [137, 'public', 0, 10000],
+    [335, 'extra_passive', 1, lv5Scale],
+    [437, 'public', 0, 10000],
+    [539, 'public', 0, 10000],
+    [641, 'public', 0, 10000],
+    [925, 'extra_passive', 1, lv5Scale],
+    [1027, 'public', 0, 10000],
+  ])
+  expect(lv10SkillsAa.map(e => [e.frame, e.skillRef.kind, e.effectIndex, e.value])).toEqual([
+    [35, 'public', 1, 10000],
+    [137, 'public', 1, 10000],
+    [335, 'extra_passive', 1, lv10Scale],
+    [437, 'public', 1, 10000],
+    [539, 'public', 1, 10000],
+    [641, 'public', 1, 10000],
+    [925, 'extra_passive', 1, lv10Scale],
+    [1027, 'public', 1, 10000],
+  ])
+
+  // SS Lv10 ignores 85% DEF (IgnoreDef 1500) vs SS Lv5 60% DEF (IgnoreDef 4000) across N, NS, EX and reload-enhanced AA.
+  const defMult = (entry: { damage?: { status: string; factors?: { defenseMultiplier: number } } }) =>
+    entry.damage?.status === 'estimated' ? entry.damage.factors!.defenseMultiplier : -1
+  expect(defMult(lv5NsLedger[0])).toBeGreaterThan(0)
+  expect(defMult(lv10NsLedger[0])).toBeGreaterThan(defMult(lv5NsLedger[0]))
+  expect(defMult(lv5ExLedger[0])).toBeGreaterThan(0)
+  expect(defMult(lv10ExLedger[0])).toBeGreaterThan(defMult(lv5ExLedger[0]))
+  expect(defMult(lv10SkillsAa[0])).toBeGreaterThan(defMult(lv5SkillsAa[0]))
+  expect(defMult(lv10SkillsAa[2])).toBeGreaterThan(defMult(lv5SkillsAa[2]))
+
+  // 3) Manual SS override disables automatic reload-enhanced replacement; rejected invalid SS intent does not.
+  const manualSs = run(make10099(5, 750, true, [{
+    id: 'manual-10099-ss', frame: 10, issuerId: 10099, type: 'SS_TRIGGER', priority: 2, targetIds: [-1],
+    skillRef: { kind: 'extra_passive' }, trigger: { source: 'manual', reasons: ['action_event'], conditionEndFrame: 100 },
+  }]))
+  const manualSsAa = manualSs.result.normalAttackLedger!.filter(e => e.issuerId === 10099)
+  expect(manualSsAa).toHaveLength(7)
+  expect(manualSsAa.every(e => e.skillRef.kind === 'public' && e.value === 10000)).toBe(true)
+
+  const rejectedSs = new SimulationEngine().simulateInput(make10099(5, 750, true, [{
+    id: 'invalid-10099-ss', frame: -1, issuerId: 10099, type: 'SS_TRIGGER', priority: 2, targetIds: [-1],
+    skillRef: { kind: 'extra_passive' }, trigger: { source: 'manual', reasons: ['action_event'], conditionEndFrame: 100 },
+  }]))
+  expect(rejectedSs.errors).toHaveLength(1)
+  expect(rejectedSs.normalAttackLedger!.filter(e => e.issuerId === 10099)[5]).toMatchObject({ frame: 572, skillRef: { kind: 'extra_passive' }, effectIndex: 1, value: lv5Scale })
+})
+
+it('keeps remaining non-deterministic or unmodeled NS skills out of automatic v2 scheduling', () => {
+  const manualOnlyNsIds = [
+    10005, 10009, 10013, 10020, 10037, 10050, 10056, 10099,
+    10115, 10116, 10131, 10132, 10151, 13002, 13003, 13007,
+    13009, 16004, 20044, 20050, 20051,
+  ]
+  for (const id of manualOnlyNsIds) {
+    expect(rules.nsScheduling.eligibility(db[id], 0, 2).eligible).toBe(false)
+  }
+})

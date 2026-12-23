@@ -23,6 +23,7 @@ const ssRules = {
   10040: 'controlled', 10114: 'controlled', 10012: 'uncontrolled',
   10108: 'healed', 10076: 'ns_buff', 10080: 'confusion', 10008: 'fury', 10047: 'ex_hit',
   10015: 'battery', 10081: 'ally_cost', 16016: 'ally_cost', 10075: 'enhanced_bullet',
+  10099: 'reload_enhanced_bullet',
   10137: 'during_ex',
   10130: 'during_form',
 } as const

@@ -83,8 +83,10 @@ export class EffectScheduler {
   schedule(intent: Intent, skill: ResolvedSkill, frame: number, runtimes: Map<number, StudentRuntimeState>, actionId?: string): void {
     // 按次数选行的规则：一次施放只递增一次计数，本施放内所有效果共用同一行。
     const castCountRow = this.nextCastCountRow(intent.issuerId, skill)
+    const casterSlot = this.formation.slots.indexOf(intent.issuerId)
     const summonGroups = new Map<string, { effectIndexes: number[]; effects: SkillEffect[]; valueRows: number[] }>()
     for (const [effectIndex, effect] of skill.effects.entries()) {
+      if (!this.matchesSkillLevelCondition(effect.Condition, casterSlot, skill.level)) continue
       if (rules.skill.effectPolicy(effect.Type)?.handler === 'effect.summon') {
         // 保持对旧数据/测试用占位 Summon 的兼容：只有带 SummonId 的效果
         // 才能建立可寻址的召唤物实例；其余仍作为普通效果进入审计。
@@ -163,6 +165,23 @@ export class EffectScheduler {
         this.audit.push({ frame, issuerId: intent.issuerId, targetIds: [intent.issuerId], skillRef: skill.ref, effectIndex, effectType: 'Summon', action: 'scheduled', detail: `summon:${summonId}` })
       }
     }
+  }
+
+  private matchesSkillLevelCondition(condition: unknown, slotIndex: number, fallbackLevel: number): boolean {
+    if (!condition || typeof condition !== 'object') return true
+    const c = condition as { Type?: string; Parameter?: string; Value?: unknown }
+    if (c.Type !== 'SkillLevel') return true
+    const level = c.Parameter === 'Ex'
+      ? (this.formation.skillLevels?.[slotIndex] ?? 5)
+      : c.Parameter === 'Public'
+        ? (this.formation.publicSkillLevels?.[slotIndex] ?? 10)
+        : c.Parameter === 'ExtraPassive'
+          ? (this.formation.passiveSkillLevels?.[slotIndex] ?? 10)
+          : fallbackLevel
+    const range = Array.isArray(c.Value) ? c.Value : [c.Value, c.Value]
+    const min = Number(range[0] ?? 0)
+    const max = Number(range[1] ?? range[0] ?? Number.POSITIVE_INFINITY)
+    return level >= min && level <= max
   }
 
   private resolveValueRow(issuerId: number, skillRef: SkillRef, effect: SkillEffect, runtimes: Map<number, StudentRuntimeState>, castCountRow?: number): number {
