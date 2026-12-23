@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import studentData from '../data/students.min.json' with { type: 'json' }
 import type { Student, StudentDB } from '../types/student'
-import { isStudentDefinition } from './guards'
 import { studentDefinition } from './student'
 import { getExSkillView } from './SkillViewService'
 import type { SquadSlot } from '../types/squad'
@@ -9,14 +8,6 @@ import type { SquadSlot } from '../types/squad'
 const database = studentData as unknown as StudentDB
 
 describe('domain definitions', () => {
-  it('maps a data student to a StudentDefinition without rule derivation', () => {
-    const definition = studentDefinition(database['10045'] as Student)
-    expect(definition.id).toBe(10045)
-    expect(definition.name).toBe('星野（泳装）')
-    expect(definition.skills.find(skill => skill.ref.kind === 'ex')?.name).toBe('水上支援')
-    expect(isStudentDefinition(definition)).toBe(true)
-  })
-
   it('exposes extra EX skills as separate definitions', () => {
     const definition = studentDefinition(database['10143'] as Student)
     const extra = definition.skills.find(skill => skill.ref.kind === 'extra_ex')

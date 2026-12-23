@@ -1,6 +1,6 @@
 # `data/students.json` 数据结构参考
 
-> 最后更新：2026-06-24
+> 最后更新：2026-12-14
 > 数据来源：SchaleDB
 
 ---
@@ -9,9 +9,9 @@
 
 | 属性 | 值 |
 |------|-----|
-| 学生数 | 264 |
-| 原始大小 | 4.69 MB |
-| 精简后 (`students.min.json`) | 0.96 MB（压缩比 20.4%） |
+| 学生数 | 284 |
+| 原始大小 | 5.29 MB |
+| 精简后 (`students.min.json`) | 1.10 MB（压缩比 20.9%） |
 | 每个学生顶层键 | ~70+ 个 |
 
 ---
@@ -57,8 +57,8 @@ Normal:
 
 | 情况 | 数量 | HasGear |
 |------|------|---------|
-| `Gear.Released = [true, ...]` | 63 | `true` → 使用 `GearPublic` 替代 `Public` |
-| `Gear = {}` | 201 | `false` → 使用 `Public` |
+| `Gear.Released = [true, ...]` | 69 | `true` → 使用 `GearPublic` 替代 `Public` |
+| `Gear = {}` | 215 | `false` → 使用 `Public` |
 
 ```json
 {

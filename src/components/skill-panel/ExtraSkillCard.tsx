@@ -167,13 +167,13 @@ export function ExtraSkillCard({ student, extraSkill }: ExtraSkillCardProps) {
                     <SkillIcon icon={extraSkill.Icon} bulletType={student.BulletType} size={20} />
                     <div className="flex-1 min-w-0">
                         <div className="text-xs font-medium truncate flex items-center gap-1" style={{ color: 'var(--text-primary)' }}>
-                            <span className="text-[8px] font-bold uppercase px-1 py-0.5 rounded font-game" style={{ background: 'rgba(168,85,247,0.15)', color: '#c084fc' }}>
+                            <span className="text-[8px] font-bold uppercase px-1 py-0.5 rounded font-game" style={{ background: 'rgba(168,85,247,0.15)', color: 'var(--type-purple)' }}>
                                 EX+
                             </span>
                             {extraSkill.Name}
                         </div>
                         <div className="flex items-center gap-1 mt-0.5 flex-wrap">
-                            <span className="text-[8px] px-1 py-[1px] rounded font-medium" style={{ background: 'rgba(168,85,247,0.08)', color: '#c084fc' }}>
+                            <span className="text-[8px] px-1 py-[1px] rounded font-medium" style={{ background: 'rgba(168,85,247,0.08)', color: 'var(--type-purple)' }}>
                                 {t.skill.form_change}
                             </span>
                             <span className="text-[8px] px-1 py-[1px] rounded" style={{ background: 'rgba(107,114,128,0.12)', color: 'var(--text-muted)' }}>
@@ -272,7 +272,7 @@ export function ExtraSkillCard({ student, extraSkill }: ExtraSkillCardProps) {
                     <button
                         onClick={handleAdd}
                         disabled={!canAct}
-                        className={`text-[10px] rounded px-2 py-0.5 font-medium ${canAct ? 'bg-purple-600/80 hover:bg-purple-500 text-white' : 'bg-gray-600/60 text-gray-400 cursor-not-allowed'}`}
+                        className={`text-[10px] rounded px-2 py-0.5 font-medium ${canAct ? 'skill-action' : 'skill-action-disabled'}`}
                     >
                         {t.skill.add}
                     </button>

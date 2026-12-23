@@ -5,6 +5,8 @@ import { simulationTransaction } from './simulationTransaction'
 import { useNsSchedulingStore } from './useNsSchedulingStore'
 import { preparePlanImport } from '../utils/planTransfer'
 import type { Student } from '../types/student'
+import { useDamageStore } from './useDamageStore'
+import { defaultDamageConfig } from '../domain/damage'
 
 export function importPlanIntoStores(decoded: { version: string; data: unknown }, students: ReadonlyMap<number, Student>) {
   const result = preparePlanImport(decoded, students, useBossStore.getState().bosses)
@@ -23,6 +25,7 @@ export function importPlanIntoStores(decoded: { version: string; data: unknown }
     useTimelineStore.getState().replaceAllLanes(plan.lanes)
     useTimelineStore.getState().replaceSuggestions([])
     useNsSchedulingStore.getState().replaceConfig(plan.nsScheduling, plan.lanes.map(lane => lane.student?.Id ?? null))
+    useDamageStore.getState().replace(plan.env.damage ?? defaultDamageConfig())
   })
   return result
 }

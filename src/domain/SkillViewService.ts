@@ -76,6 +76,7 @@ export function getExSkillView(
   const mechanic = rules.mechanics.cardMechanic(student.Id)
   if (mechanic?.kind === 'friend-marker') {
     const squadTypeLabel = mechanic.targetSquadType === 'Main' ? '前锋' : '支援'
+    const countText = mechanic.minTargets === mechanic.maxTargets ? `${mechanic.minTargets}` : `${mechanic.minTargets}–${mechanic.maxTargets}`
     return {
       name: ex.Name,
       icon: ex.Icon,
@@ -90,8 +91,7 @@ export function getExSkillView(
       },
       availableTargets: squadTargetOptions(squad, { mainOnly: mechanic.targetSquadType === 'Main', includeEnemy: false }, enemyLabel),
       isManualTarget: true,
-      // 提供给 UI 的说明文案（后续可迁移到 i18n）。
-      hint: `选择 ${mechanic.minTargets}-${mechanic.maxTargets} 名${squadTypeLabel}作为「好朋友」（整局固定）`,
+      hint: `需指定 ${countText} 名${squadTypeLabel}角色作为关联目标（整场固定）`,
     }
   }
   const overload = rules.cost.overloadRule(student.Id) != null

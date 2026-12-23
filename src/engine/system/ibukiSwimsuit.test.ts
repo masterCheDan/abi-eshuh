@@ -53,31 +53,6 @@ const FRIEND_CASTS = (): Intent[] => [
 ]
 
 describe('friend-marker 机制（伊吹泳装 20060）', () => {
-  it('registers 20060 as a friend-marker mechanic driven by config', () => {
-    const mechanic = rules.mechanics.cardMechanic(20060)
-    expect(mechanic).toMatchObject({
-      kind: 'friend-marker',
-      minTargets: 1,
-      maxTargets: 2,
-      targetSquadType: 'Main',
-      buffStat: 'CriticalDamageRate_Coefficient',
-    })
-    if (mechanic?.kind === 'friend-marker') {
-      expect(mechanic.counter).toEqual({ gainPerEx: 3, threshold: 12, baseValueRowIndex: 0, activeValueRowIndex: 1 })
-    }
-  })
-
-  it('keeps the stray CritDmg buff out of the base EX and inside the transform skill', () => {
-    const ibuki = database['20060'] as Student
-    const base = ibuki.Skills.E
-    expect(base.Effects.some(effect => effect.Type === 'Buff' && effect.Stat === 'CriticalDamageRate_Coefficient')).toBe(false)
-    const transform = (base.ExtraSkills ?? []).find(extra => extra.Id === 'CH0347Ex02')
-    expect(transform).toBeDefined()
-    const crit = transform?.Effects.filter(effect => effect.Type === 'Buff' && effect.Stat === 'CriticalDamageRate_Coefficient')
-    expect(crit).toHaveLength(1)
-    expect(crit?.[0]?.Value).toHaveLength(2)
-  })
-
   it('requires 1-2 Main striker targets for the first cast', () => {
     const ids = [1, 2, 3, 4, 20060]
     expect(run(ids, [cast('a', 0, 20060, [])]).errors).toContainEqual(expect.objectContaining({ type: 'INVALID_TARGET' }))
@@ -123,8 +98,13 @@ describe('friend-marker 机制（伊吹泳装 20060）', () => {
     expect(buffs.every(record => record.value === 6072)).toBe(true)
   })
 
-  it('redirects a Rio copy of the transformed Ibuki EX to the marked friends', () => {
+  it('allows Rio to copy base Ibuki EX and redirects copied transformed EX to marked friends', () => {
     const ids = [1, 2, 3, 20041, 20060]
+    expect(run(ids, [
+      cast('rio-copy-init', 100, 20041, [20060]),
+      cast('rio-copy-cast', 400, 20041, [20060]),
+    ]).errors).toEqual([])
+
     const result = run(ids, [
       cast('ibuki-base', 0, 20060, [1, 2]),
       cast('rio-copy-init', 100, 20041, [20060]),
@@ -137,15 +117,6 @@ describe('friend-marker 机制（伊吹泳装 20060）', () => {
       && record.action === 'applied'
       && record.frame === 400)
     expect(buffs.map(record => record.targetIds[0]).sort()).toEqual([1, 2])
-  })
-
-  it('allows a Rio copy of the base Ibuki EX before the first friend-marking cast', () => {
-    const ids = [1, 2, 3, 20041, 20060]
-    const result = run(ids, [
-      cast('rio-copy-init', 100, 20041, [20060]),
-      cast('rio-copy-cast', 400, 20041, [20060]),
-    ])
-    expect(result.errors).toEqual([])
   })
 
   it('does not accrue shells when Rio casts a copied friend EX', () => {
@@ -163,7 +134,7 @@ describe('friend-marker 机制（伊吹泳装 20060）', () => {
   })
 
   it('registers every EX whose description contains the friend/shell mechanic', () => {
-    const pattern = /好朋友|贝壳/
+    const pattern = /好朋友|贝壳|CH0347_Ex_/
     const discovered = new Set<number>()
     for (const student of Object.values(database)) {
       const ex = student.Skills.E

@@ -5,6 +5,9 @@
   "type": "module",
   "packageManager": "pnpm@10.34.1",
   "scripts": {
+    "mail": "node scripts/mail.mjs",
+    "mail:setup": "node scripts/mail-setup.mjs",
+    "mail:test": "vitest run scripts/mail.test.mjs",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",

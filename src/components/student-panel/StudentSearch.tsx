@@ -12,14 +12,14 @@ export interface StudentSearchProps {
 
 // ═══ 学校配置（主题色；标签走 i18n） ═══
 const SCHOOLS: { key: School; color: string }[] = [
-  { key: 'Abydos', color: '#eab308' },
-  { key: 'Gehenna', color: '#ef4444' },
+  { key: 'Abydos', color: 'var(--type-gold)' },
+  { key: 'Gehenna', color: 'var(--type-red)' },
   { key: 'Millennium', color: '#3b82f6' },
   { key: 'Trinity', color: '#a855f7' },
   { key: 'Hyakkiyako', color: '#06b6d4' },
   { key: 'Shanhaijing', color: '#f97316' },
   { key: 'RedWinter', color: '#ec4899' },
-  { key: 'SRT', color: '#22c55e' },
+  { key: 'SRT', color: 'var(--type-green)' },
   { key: 'Valkyrie', color: '#6366f1' },
   { key: 'Arius', color: '#78716c' },
   { key: 'Highlander', color: '#8b5cf6' },
@@ -45,19 +45,19 @@ interface FilterSection {
 
 // ═══ 子弹类型 → 图标色 ═══
 const BULLET_COLORS: Record<BulletType, string> = {
-  Explosion: '#f04040',
-  Pierce: '#f0c040',
-  Mystic: '#50a0f0',
-  Sonic: '#c090f0',
+  Explosion: 'var(--type-red)',
+  Pierce: 'var(--type-gold)',
+  Mystic: 'var(--type-blue)',
+  Sonic: 'var(--type-purple)',
 }
 
 // ═══ 装甲类型 → 显示色 ═══
 const ARMOR_COLORS: Record<ArmorType, string> = {
-  LightArmor: '#ef4444',
-  HeavyArmor: '#eab308',
-  Unarmed: '#4f90ff',
-  ElasticArmor: '#c97eff',
-  CompositeArmor: '#22c55e',
+  LightArmor: 'var(--type-red)',
+  HeavyArmor: 'var(--type-gold)',
+  Unarmed: 'var(--type-blue)',
+  ElasticArmor: 'var(--type-purple)',
+  CompositeArmor: 'var(--type-green)',
 }
 
 // ═══ 主组件 ═══
@@ -239,7 +239,7 @@ export function StudentSearch({ squadType, excludeIds = [], onSelect }: StudentS
             <span
               className="text-[11px] font-game tracking-wider px-1.5 py-0.5 rounded"
               style={{
-                color: squadType === 'Main' ? '#ef4444' : '#60a5fa',
+                color: squadType === 'Main' ? 'var(--type-red)' : 'var(--type-blue)',
                 background:
                   squadType === 'Main'
                     ? 'rgba(239,68,68,0.12)'
@@ -331,7 +331,7 @@ export function StudentSearch({ squadType, excludeIds = [], onSelect }: StudentS
                       <img
                         src={`${import.meta.env.BASE_URL}logos/schools/${student.School}.png`}
                         alt=""
-                        className="w-3.5 h-3.5 rounded shrink-0 object-contain"
+                        className="theme-symbol w-3.5 h-3.5 rounded shrink-0 object-contain"
                         onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
                       />
                       <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
@@ -362,7 +362,7 @@ export function StudentSearch({ squadType, excludeIds = [], onSelect }: StudentS
                   {/* 星级 */}
                   <div className="flex items-center gap-px shrink-0">
                     {Array.from({ length: student.StarGrade }).map((_, j) => (
-                      <span key={j} className="text-[9px] leading-none" style={{ color: '#f0c040' }}>
+                      <span key={j} className="text-[9px] leading-none" style={{ color: 'var(--type-gold)' }}>
                         ★
                       </span>
                     ))}
@@ -466,7 +466,7 @@ export function StudentSearch({ squadType, excludeIds = [], onSelect }: StudentS
                             <img
                               src={`${import.meta.env.BASE_URL}logos/schools/${opt.key}.png`}
                               alt=""
-                              className="w-4 h-4 rounded shrink-0 object-contain"
+                              className="theme-symbol w-4 h-4 rounded shrink-0 object-contain"
                               onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
                             />
                           )}

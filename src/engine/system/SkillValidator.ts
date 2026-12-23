@@ -72,13 +72,14 @@ export class SkillValidator {
           const target = this.students.get(id)
           return target?.SquadType === mechanic.targetSquadType && this.formation.slots.includes(id)
         })
-      if (!valid) return `friend target: 需要选择 ${mechanic.minTargets}-${mechanic.maxTargets} 名${mechanic.targetSquadType === 'Main' ? '前锋' : '支援'}作为好朋友`
+      const countText = mechanic.minTargets === mechanic.maxTargets ? `${mechanic.minTargets}` : `${mechanic.minTargets}–${mechanic.maxTargets}`
+      if (!valid) return `invalid target: 需指定 ${countText} 名${mechanic.targetSquadType === 'Main' ? '前锋' : '支援'}角色作为关联目标`
     }
     // cast-count 规则：达到施放上限后拒绝再次施放（如若藻泳装 NS 第 3 次后）。
     const castRule = rules.mechanics.valueRowRule(intent.issuerId)
     if (castRule?.kind === 'cast-count' && this.ruleAppliesToSkill(castRule, intent.skillRef)) {
       const count = castCounts.get(`${intent.issuerId}:ns-family`) ?? 0
-      if (count >= castRule.maxUses) return `该技能已使用满 ${castRule.maxUses} 次`
+      if (count >= castRule.maxUses) return `该技能已达到单场施放次数上限（${castRule.maxUses} 次）`
     }
     if (skill.ref.kind === 'extra_passive' && rules.skill.selfExBuffEpIds.has(intent.issuerId)) return 'SS auto-triggers with the EX and cannot be cast manually'
     if (intent.trigger?.conditionEndFrame != null && intent.trigger.conditionEndFrame < intent.frame) return 'condition end frame precedes trigger'

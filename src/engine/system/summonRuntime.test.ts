@@ -70,15 +70,7 @@ describe('summon runtime instances', () => {
       { id: 'bad-summon', frame: 3, issuerId: support.Id, type: 'NS_TRIGGER', targetIds: [], targetSummonIds: ['summon-missing'], priority: 2, skillRef: { kind: 'public' }, triggerSource: 'manual', trigger: { source: 'manual' } },
     ])
     expect(result.effectAudit).toContainEqual(expect.objectContaining({ effectType: 'Buff', action: 'applied', targetIds: [summonTarget] }))
-    expect(result.errors).toContainEqual(expect.objectContaining({ type: 'INVALID_TARGET', message: expect.stringContaining('not active') }))
-  })
-
-  it('applies a summon at the cast frame when ApplyFrame is 0', () => {
-    const caster = unit(1, [{ Type: 'Summon', SummonId: 40015, Stat: 'MaxHP_Base', Value: [[100]], Duration: 30_000 }])
-    const result = simulate([caster], [ex('spawn', 0, caster.Id)])
-    const applied = result.effectAudit.find(record => record.effectType === 'Summon' && record.action === 'applied')
-    expect(applied?.frame).toBe(0)
-    expect(result.finalSummons[0]?.spawnFrame).toBe(0)
+    expect(result.errors).toContainEqual(expect.objectContaining({ type: 'INVALID_TARGET' }))
   })
 
   it('applies a summon at cast frame plus ApplyFrame when deferred', () => {

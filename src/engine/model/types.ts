@@ -7,6 +7,7 @@
 
 import type { SkillRef, SummonKind, EffectAuditAction, TriggerSource, TriggerEvidence } from '../../domain/types'
 import type { NsSchedulingConfig, NsSchedulingEligibility } from '../../domain/rules/nsSchedulingRules'
+import type { DamageConfig, DamageEstimate } from '../../domain/damage'
 export type { NsSchedulingConfig } from '../../domain/rules/nsSchedulingRules'
 
 // 领域层下沉类型的 re-export，保持引擎侧既有 import 不破。
@@ -52,6 +53,7 @@ export interface Intent {
 // ═══════════════════════════════════════════════════
 
 export interface BattleEnv {
+  damage?: DamageConfig
   /** Boss ID (0=无Boss, 仅模拟我方) */
   bossId: number
   /** 难度等级 (1-5 对应 Normal→Torment) */
@@ -96,6 +98,7 @@ export interface ActionRecord {
   studentId: number
   slotIndex: number
   actionType: ActionType
+  inForm?: boolean
   startFrame: number
   /** 首个效果生效帧 */
   effectFrame?: number
@@ -107,6 +110,8 @@ export interface ActionRecord {
   /** 打断该动作的帧（被中断时填写） */
   interruptedAt?: number
   sourceEventId?: string
+  /** Snapshot of the accepted cast's explicit targets, for linked triggers. */
+  targetIds?: number[]
   ownerId?: number
   skillRef?: SkillRef
   plannedEndFrame?: number
@@ -145,6 +150,8 @@ export interface NsScheduleRecord {
   slotIndex: number
   skillRef: SkillRef
   triggerFrame: number
+  triggerActionIds?: string[]
+  targetIds?: number[]
   castFrame?: number
   actionId?: string
   status: 'waiting' | 'executed' | 'rejected' | 'interrupted'
@@ -170,6 +177,8 @@ export interface SimulationError {
 }
 
 export interface EffectAuditRecord {
+  /** Groups the scheduled effects emitted by one automatic passive activation. */
+  sourceEventId?: string
   /** 引擎分配的施放实例，不使用可能重复的外部事件 ID 作取消键。 */
   actionId?: string
   frame: number
@@ -195,6 +204,11 @@ export interface EffectAuditRecord {
 }
 
 export interface EffectLedgerEntry {
+  actionId?: string
+  effectIndex?: number
+  damage?: DamageEstimate
+  /** 区分技能账本项与前锋普攻账本项；未填默认 'skill'。 */
+  sourceKind?: 'skill' | 'normal_attack'
   frame: number
   issuerId: number
   targetId: number | string
@@ -265,6 +279,8 @@ export interface SimulationResult {
   effectAudit: EffectAuditRecord[]
   /** 伤害、治疗、持续效果的逐次账本。 */
   effectLedger: EffectLedgerEntry[]
+  /** 开启伤害估算时的在编前锋逐发普攻实时伤害账本（独立于 effectLedger，不污染动作门禁）。 */
+  normalAttackLedger?: EffectLedgerEntry[]
   /** Deterministic hand and draw-pile state. */
   window?: CardOrderSnapshot
   /** slotIndex → 可恢复的运行时状态 (用于增量推演) */

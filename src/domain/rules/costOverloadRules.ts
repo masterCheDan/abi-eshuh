@@ -20,6 +20,12 @@ export const COST_OVERLOAD_RULES: Readonly<Record<number, CostOverloadRule>> = {
     durationMs: 26_000,
     selectedTargetEffectIndices: [0],
   },
+  20064: {
+    borrowLimit: 5,
+    applyFrame: 0,
+    durationMs: 25_000,
+    selectedTargetEffectIndices: [0],
+  },
 }
 
 export function applyCostOverloadRule(

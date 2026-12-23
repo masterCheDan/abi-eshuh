@@ -4,6 +4,7 @@ import type { StudentEffectSystem } from '../system/studentEffectSystem'
 import type { CostSystem } from './CostSystem'
 import type { ActionSystem } from '../system/ActionSystem'
 import type { NsScheduler } from '../system/NsScheduler'
+import type { SsScheduler } from '../system/SsScheduler'
 
 /**
  * 组合式战斗状态根容器。
@@ -20,4 +21,5 @@ export interface BattleState {
   cost: CostSystem
   actions: ActionSystem
   nsScheduler: NsScheduler
+  ssScheduler: SsScheduler
 }

@@ -16,6 +16,7 @@ import * as v3 from './shareCode/v3'
 import * as v4 from './shareCode/v4'
 import * as v5 from './shareCode/v5'
 import type { NsSchedulingConfig } from '../domain/rules/nsSchedulingRules'
+import type { DamageConfig } from '../domain/damage'
 
 /* ══════════════════════════════════════════════════════
    版本注册表
@@ -76,11 +77,12 @@ export function encodeShareCode(
   squadSlots?: SquadSlot[],
   maxFrame = 5400,
   nsScheduling?: NsSchedulingConfig,
+  damage?: DamageConfig,
 ): ShareCodeResult {
   const codec = CODECS[CURRENT_VERSION]
   if (!codec) throw new Error(`Unknown version: ${CURRENT_VERSION}`)
 
-  const raw = codec.encode(lanes, bossId, difficulty, armorType, terrain, deckOrder, squadSlots, maxFrame, nsScheduling)
+  const raw = codec.encode(lanes, bossId, difficulty, armorType, terrain, deckOrder, squadSlots, maxFrame, nsScheduling, damage)
   const bytes = new TextEncoder().encode(raw)
   const binary = String.fromCharCode(...bytes)
   return { version: CURRENT_VERSION, code: btoa(binary) }

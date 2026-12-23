@@ -8,7 +8,7 @@ import { useThemeStore } from '../../stores/useThemeStore'
 import { DRAG_SKILL_KEY } from '../skill-panel/SkillAddForm'
 import { SkillIcon } from '../skill-panel/SkillIcon'
 import { StudentAvatar } from '../student-panel/StudentAvatar'
-import { studentSkillStyles } from '../../utils/studentColors'
+import { studentSkillStyles, getStudentHue } from '../../utils/studentColors'
 import { nsSkillFor } from '../../domain/student'
 import {
   computeCostSimulation,
@@ -56,7 +56,7 @@ function isDamageSkill(skill: SkillBlock, student: NonNullable<StudentLane['stud
   return getEffects(skill, student, gearLevel).some((ef) => ef.Type === 'Damage')
 }
 
-const BLOCK_HEIGHT = 16
+const BLOCK_HEIGHT = 20
 const AFTER_EFFECT_MAX_FRAMES = 600 // 后效最长显示 20 秒
 
 /** 技能时间区间 */
@@ -457,7 +457,7 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
       style={{ height: LANE_HEIGHT, borderColor: 'var(--border-light)' }}
     >
       {/* 左侧固定标签：仅头像 */}
-      <div className="sticky left-0 z-10 flex items-center justify-center gap-1 px-2 border-r shrink-0 w-20" style={{ background: 'var(--bg-app)', borderColor: 'var(--border)' }}>
+      <div title={student?.Name} className="sticky left-0 z-10 flex items-center justify-center gap-1 px-2 border-r shrink-0 w-20" style={{ background: 'var(--bg-surface-alt)', borderColor: 'var(--border)', boxShadow: student ? `inset 3px 0 hsl(${getStudentHue(slotIndex)} 65% var(--legend-lightness))` : undefined }}>
         {student ? (
           <StudentAvatar student={student} size={36} />
         ) : (
@@ -468,7 +468,7 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
             onClick={onToggleCollapse}
             className="w-4 h-4 flex items-center justify-center rounded hover:bg-white/10 text-[10px] shrink-0"
             style={{ color: 'var(--text-muted)' }}
-            title={isCollapsed ? '展开 FSM 轨道' : '折叠 FSM 轨道'}
+            title={isCollapsed ? '展开子轨道' : '折叠子轨道'}
           >
             <svg
               className={`w-3 h-3 transition-transform ${isCollapsed ? 'rotate-180' : ''}`}
@@ -482,13 +482,12 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
 
       {/* 右侧时间轴区域 */}
       <div
-        className="relative flex-1"
-        style={{ minHeight: LANE_HEIGHT }}
+        className="relative flex-1 timeline-lane-grid"
+        style={{ minHeight: LANE_HEIGHT, backgroundSize: `${30 * pxPerFrame}px 100%, ${150 * pxPerFrame}px 100%` }}
         onDrop={handleDrop}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
       >
-        <GridLines pxPerFrame={pxPerFrame} />
 
         {student && skills.map((skill, i) => {
           const x = skill.startFrame * pxPerFrame
@@ -557,17 +556,17 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
                 )}
                 {/* 前摇段 */}
                 <div
-                  style={{ ...st.preStyle, width: preW, height: '100%', flexShrink: 0, position: 'relative' }}
+                  style={{ ...st.preStyle, borderRadius: '4px 0 0 4px', width: preW, height: '100%', flexShrink: 0, position: 'relative' }}
                 >
                   {/* Keyframe: 生效帧竖线 */}
                   <div
                     className="absolute top-0 bottom-0 w-px z-10"
-                    style={{ right: 0, background: 'var(--accent)', boxShadow: '0 0 6px var(--glow-cyan)' }}
+                    style={{ right: 0, background: 'var(--text-primary)', opacity: 0.65 }}
                   />
                 </div>
                 {/* 生效段 */}
                 <div
-                  style={{ ...st.activeStyle, width: activeW, height: '100%', flexShrink: 0, position: 'relative' }}
+                  style={{ ...st.activeStyle, borderRadius: '0 4px 4px 0', width: activeW, height: '100%', flexShrink: 0, position: 'relative' }}
                 >
                   {/* 右端截断效果 (Visual Cut) */}
                   <div
@@ -580,10 +579,10 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
                 </div>
                 {/* 类型标记 */}
                 <span
-                  className="absolute text-[8px] font-bold text-white/50 pointer-events-none"
-                  style={{ left: preW + 2, top: 1 }}
+                  className="absolute text-[10px] font-semibold pointer-events-none truncate"
+                  style={{ left: 5, top: 2, maxWidth: Math.max(0, preW + activeW - 10), color: 'var(--text-primary)' }}
                 >
-                  {skill.type.toUpperCase()}
+                  {skill.type.toUpperCase()}{preW + activeW > 90 ? ` · ${skill.name}` : ''}
                 </span>
 
                 {/* 人工校准锁图标 */}
@@ -591,7 +590,7 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
                   <span
                     className="absolute text-[7px] pointer-events-none"
                     style={{ left: preW + (skill.type === 'ns' ? 16 : 14), top: 1, color: '#c084fc' }}
-                    title={`已校准: ${skill.overrideOffset}帧`}
+                    title={`偏移校准: ${skill.overrideOffset}F`}
                   >
                     ⚙
                   </span>
@@ -627,7 +626,7 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
                   onMouseDown={(e) => e.stopPropagation()}
                   onClick={(event) => { event.stopPropagation(); removeSkillBlock(slotIndex, i) }}
                   className="absolute -right-1 -top-1 w-4 h-4 flex items-center justify-center rounded-full bg-red-600/80 text-white text-[10px] leading-none opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-500 z-30"
-                  title="删除技能"
+                  title="移除技能事件"
                 >
                   ×
                 </button>
@@ -649,19 +648,19 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
                     {/* 3. 时间 */}
                     <div className="space-y-1 text-xs">
                       <div className="flex justify-between">
-                        <span className="text-gray-500">释放</span>
+                        <span className="text-gray-500">施放时刻</span>
                         <span className="font-mono text-gray-200">{fmt(skill.startFrame)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-gray-500">生效</span>
+                        <span className="text-gray-500">生效时刻</span>
                         <span className="font-mono text-emerald-300">{fmt(skill.startFrame + segs.preCast)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-gray-500">动画结束</span>
+                        <span className="text-gray-500">动作结束</span>
                         <span className="font-mono text-gray-300">{fmt(skill.startFrame + segs.preCast + segs.active)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-gray-500">前摇</span>
+                        <span className="text-gray-500">前摇时长</span>
                         <span className="font-mono text-gray-400">{segs.preCast}帧</span>
                       </div>
                     </div>
@@ -725,21 +724,5 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
         />
       )}
     </div>
-  )
-}
-
-function GridLines({ pxPerFrame }: { pxPerFrame: number }) {
-  const lines: number[] = []
-  for (let f = 0; f <= 5400; f += 30) lines.push(f)
-  return (
-    <>
-      {lines.map((frame) => (
-        <div
-          key={frame}
-          className="absolute top-0 w-px bg-gray-800/50"
-          style={{ left: frame * pxPerFrame, height: '100%' }}
-        />
-      ))}
-    </>
   )
 }

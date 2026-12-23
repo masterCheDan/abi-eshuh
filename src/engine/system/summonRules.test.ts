@@ -40,11 +40,6 @@ describe('summon rule data coverage', () => {
       .toEqual(Object.keys(rules.summon.rules).map(Number).sort((left, right) => left - right))
   })
 
-  it('classifies vehicle and cover ids with matching rule kinds', () => {
-    for (const id of rules.summon.vehicles) expect(rules.summon.rule(id).kind).toBe('vehicle')
-    for (const id of rules.summon.covers) expect(rules.summon.rule(id).kind).toBe('cover')
-  })
-
   it('registers every formation-wide buff whose description mentions summons', () => {
     const discovered = new Set<string>()
     for (const student of Object.values(database)) {

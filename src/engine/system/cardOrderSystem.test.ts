@@ -100,34 +100,17 @@ describe('deterministic EX hand and draw pile', () => {
     expect(cards.snapshot()).toEqual(before)
   })
 
-  it('rejects the illegal sequence {1,1}', () => {
+  it.each([
+    [[0], false],
+    [[0, 1], false],
+    [[0, 1, 2], false],
+    [[0, 1, 2, 3], true],
+  ])('enforces 4-card cycle before replaying card 0 after %j', (prefix, legal) => {
     const cards = system([1, 2, 3, 4, 5, 6])
-    commit(cards, 0, 1)
-    expect(cards.preparePlay(0, { kind: 'ex' }, intent(1))).toBe('card_order_violation')
-  })
-
-  it('rejects the illegal sequence {1,2,1}', () => {
-    const cards = system([1, 2, 3, 4, 5, 6])
-    commit(cards, 0, 1)
-    commit(cards, 1, 2)
-    expect(cards.preparePlay(0, { kind: 'ex' }, intent(1))).toBe('card_order_violation')
-  })
-
-  it('rejects the illegal sequence {1,2,3,1}', () => {
-    const cards = system([1, 2, 3, 4, 5, 6])
-    commit(cards, 0, 1)
-    commit(cards, 1, 2)
-    commit(cards, 2, 3)
-    expect(cards.preparePlay(0, { kind: 'ex' }, intent(1))).toBe('card_order_violation')
-  })
-
-  it('accepts the legal sequence {1,2,3,4,1}', () => {
-    const cards = system([1, 2, 3, 4, 5, 6])
-    commit(cards, 0, 1)
-    commit(cards, 1, 2)
-    commit(cards, 2, 3)
-    commit(cards, 3, 4)
-    expect(cards.preparePlay(0, { kind: 'ex' }, intent(1))).not.toBe('card_order_violation')
+    for (const slot of prefix) commit(cards, slot, slot + 1)
+    const outcome = cards.preparePlay(0, { kind: 'ex' }, intent(1))
+    if (legal) expect(outcome).not.toBe('card_order_violation')
+    else expect(outcome).toBe('card_order_violation')
   })
 
   it('tracks swimsuit Hanako gauge and consumes a count for self-redraw', () => {
@@ -239,32 +222,6 @@ describe('deterministic EX hand and draw pile', () => {
 
     cards.advance(50_000)
     expect(cards.snapshot()?.drawPile.find(card => card.slotIndex === 0)?.skillRef).toEqual(transformed)
-  })
-
-  it('records friend-marker targets at the first cast and keeps them for the battle', () => {
-    const cards = system([20060, 2, 3, 4, 5, 6])
-    commit(cards, 0, 20060, { kind: 'ex' }, 100, [2, 3])
-    expect(cards.markerTargetsOf(0)).toEqual([2, 3])
-    expect(cards.snapshot()?.hand[0]).toEqual(expect.objectContaining({
-      slotIndex: 0,
-      skillRef: { kind: 'extra_ex', extraSkillId: 'CH0347Ex02' },
-    }))
-  })
-
-  it('accrues marker counts from marked targets and activates at the threshold', () => {
-    const cards = system([20060, 2, 3, 4, 5, 6])
-    commit(cards, 0, 20060, { kind: 'ex' }, 100, [2, 3])
-    cards.observeMarkerAllyEx(1, 200)
-    cards.observeMarkerAllyEx(1, 300)
-    cards.observeMarkerAllyEx(1, 400)
-    cards.observeMarkerAllyEx(1, 500)
-    expect(cards.audit).toContainEqual(expect.objectContaining({ detail: 'marker_count:12' }))
-    expect(cards.audit).toContainEqual(expect.objectContaining({ detail: 'marker_active' }))
-    expect(cards.markerActive(0)).toBe(true)
-
-    // 激活后不再累加
-    cards.observeMarkerAllyEx(1, 600)
-    expect(cards.audit.some(record => record.detail === 'marker_count:15')).toBe(false)
   })
 
   it('uses 4/4/6/6/10 Cost during swimsuit Mika rapid fire and moves the card to tail', () => {

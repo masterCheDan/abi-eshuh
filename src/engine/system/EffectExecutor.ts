@@ -3,7 +3,9 @@
  * Buff 覆盖/叠层、Cost 相关查询等全部运行期效果操作。
  */
 import type { Student, SkillEffect } from '../../types/student'
-import type { EffectAuditRecord, EffectLedgerEntry, Formation, SkillRef, StudentRuntimeState, SummonInstance } from '../model/types'
+import type { BattleEnv, EffectAuditRecord, EffectLedgerEntry, Formation, SkillRef, StudentRuntimeState, SummonInstance } from '../model/types'
+import { estimateDamage, snapshotDamageStats } from './damageEstimation'
+import { computeSquadPreBattleStats, type PreBattleStudentStats, type SlotRankInput } from '../../domain/characterStats'
 import { rules } from '../../domain/rules/GameRules'
 import type { DynamicDamageRule } from '../../domain/rules/GameRules'
 import { applyCostModifier, normalizeCostChangeValueType } from './costModifier'
@@ -45,11 +47,14 @@ export class EffectExecutor {
   protected readonly students: Map<number, Student>
   protected readonly formation: Formation
   protected readonly state: EffectRuntimeState
+  private readonly env?: BattleEnv
+  private readonly preBattleByStudent?: ReadonlyMap<number, PreBattleStudentStats>
 
   constructor(
     state: EffectRuntimeState,
     students: Map<number, Student>,
     formation: Formation,
+    env?: BattleEnv,
   ) {
     this.state = state
     this.active = state.active
@@ -61,6 +66,33 @@ export class EffectExecutor {
     this.ledger = state.ledger
     this.students = students
     this.formation = formation
+    this.env = env
+    if (env?.damage?.enabled) {
+      const mainLimit = formation.mode === 'total_assault' ? 6 : 4
+      const slots: SlotRankInput[] = []
+      for (let i = 0; i < formation.slots.length; i++) {
+        const sid = formation.slots[i]
+        if (sid == null) continue
+        const student = students.get(sid)
+        slots.push({
+          studentId: sid,
+          slotType: student?.SquadType === 'Support' ? 'Support' : student?.SquadType === 'Main' ? 'Main' : i < mainLimit ? 'Main' : 'Support',
+          starLevel: formation.starLevels?.[i] ?? student?.StarGrade ?? 3,
+          uniqueWeaponLevel: formation.uniqueWeaponLevels?.[i] ?? 0,
+          gearLevel: formation.gearLevels?.[i] ?? (student?.HasGear ? 1 : 0),
+        })
+      }
+      this.preBattleByStudent = computeSquadPreBattleStats({
+        mode: formation.mode,
+        slots,
+        students,
+        config: env.damage,
+      }).byStudent
+    }
+  }
+
+  getPreBattleStats(): ReadonlyMap<number, PreBattleStudentStats> | undefined {
+    return this.preBattleByStudent
   }
 
   advance(frame: number, runtimes: Map<number, StudentRuntimeState>): void {
@@ -68,6 +100,10 @@ export class EffectExecutor {
     for (let i = this.active.length - 1; i >= 0; i--) {
       const active = this.active[i]
       if (active?.expiresAt != null && active.expiresAt <= frame) this.removeActive(i, frame, runtimes, 'expired')
+    }
+    for (let i = this.state.activeDamageDebuffs.length - 1; i >= 0; i--) {
+      const debuff = this.state.activeDamageDebuffs[i]
+      if (debuff?.expiresAt != null && debuff.expiresAt <= frame) this.state.activeDamageDebuffs.splice(i, 1)
     }
     for (const summon of this.summons) {
       if (summon.active && summon.expiresAt != null && summon.expiresAt <= frame) this.removeSummon(summon, frame, runtimes, 'expired')
@@ -323,6 +359,18 @@ export class EffectExecutor {
             this.pending.push({ ...pending, frame: tick, targetIds: [targetId], valueRowByTarget: pending.valueRowByTarget ? new Map([[targetId, valueRow]]) : undefined, isTick: true, effect: { ...effect, Type: effect.Type === 'Regen' ? 'Regen' : 'DamageDebuff', Period: undefined, Duration: undefined } })
           }
         }
+        const expiresAt = duration == null ? pending.conditionEndFrame : frame + duration
+        if (effect.Type === 'DamageDebuff' && !pending.isTick && (expiresAt == null || expiresAt > frame)) {
+          const entry = { targetId, sourceId: pending.issuerId, skillRef: pending.skillRef, key, icon: effect.Icon, expiresAt }
+          const existing = this.state.activeDamageDebuffs.findIndex(item =>
+            item.targetId === targetId
+            && item.sourceId === pending.issuerId
+            && item.skillRef.kind === pending.skillRef.kind
+            && item.key === key
+            && item.icon === effect.Icon)
+          if (existing >= 0) this.state.activeDamageDebuffs[existing] = entry
+          else this.state.activeDamageDebuffs.push(entry)
+        }
         this.audit.push({
           frame,
           issuerId: pending.issuerId,
@@ -338,10 +386,16 @@ export class EffectExecutor {
         })
         continue
       }
+      const amount = effectAmount(effect, pending.skillLevel, valueRow)
+      if (effect.Type === 'CrowdControl' && effect.Duration == null && effect.Scale?.length && amount <= 0) continue
       // 无固定 Duration 但用户确认了条件失效帧（如“持续至条件失效”的 SS 事实）：
       // 直接以 conditionEndFrame 作为自然结束帧，避免 Buff 永久残留。
+      // 真实数据中的 CrowdControl / ConcentratedTarget 将持续时间（毫秒）存于 Scale。
       const expiresAt = (() => {
-        const duration = durationToFrames(configuredDuration(effect, key), pending.conditionEndFrame, frame)
+        const configured = configuredDuration(effect, key)
+          ?? ((effect.Type === 'CrowdControl' || effect.Type === 'ConcentratedTarget') && effect.Scale?.length && amount > 0
+            ? amount : undefined)
+        const duration = durationToFrames(configured, pending.conditionEndFrame, frame)
         if (duration != null) return frame + duration
         return pending.conditionEndFrame
       })()
@@ -351,13 +405,20 @@ export class EffectExecutor {
         : effect.Channel == null
           ? undefined
           : this.active.find(a => a.targetId === targetId && a.effect.Channel === effect.Channel)
-      if (sameChannel) this.removeActive(this.active.indexOf(sameChannel), frame, runtimes, 'replaced')
-      const sameStack = effect.StackSame ? this.active.find(a => a.targetId === targetId && a.key === key && a.effect.Type === effect.Type) : undefined
+      // A stackable passive refreshes its own channel. An unrelated source on
+      // that channel is still replaced and must never inherit its stack count.
+      const isSs = pending.skillRef.kind === 'extra_passive'
+      const sameStack = effect.StackSame ? this.active.find(a => a.targetId === targetId && a.key === key && a.effect.Type === effect.Type
+        && (isSs ? a.sourceId === pending.issuerId && a.skillRef.kind === 'extra_passive' && a.effect.Channel === effect.Channel
+          : a !== sameChannel && a.skillRef.kind !== 'extra_passive')) : undefined
+      if (sameChannel && sameChannel !== sameStack) this.removeActive(this.active.indexOf(sameChannel), frame, runtimes, 'replaced')
       if (sameStack) {
-        sameStack.stacks++
+        const limit = typeof effect.StackSame === 'number' ? effect.StackSame : Infinity
+        const grew = sameStack.stacks < limit
+        if (grew) sameStack.stacks++
         sameStack.expiresAt = expiresAt ?? sameStack.expiresAt
         const runtime = [...runtimes.values()].find(r => r.studentId === targetId)
-        if (runtime && ['Special', 'Accumulation', 'ConcentratedTarget'].includes(effect.Type)) {
+        if (grew && runtime && ['Special', 'Accumulation', 'ConcentratedTarget'].includes(effect.Type)) {
           const layers = this.layerGain(sameStack)
           runtime.specialStacks[key] = this.applyLayerCap(sameStack.sourceId, key, (runtime.specialStacks[key] ?? 0) + layers)
           this.onLayersGained(sameStack.sourceId, key, layers, frame, runtimes)
@@ -365,12 +426,16 @@ export class EffectExecutor {
         this.audit.push({ frame, issuerId: pending.issuerId, targetIds: [targetId], skillRef: pending.skillRef, effectIndex: pending.effectIndex, effectType: effect.Type, action: 'applied', detail: `${key} x${sameStack.stacks}`, effectId: sameStack.id, stat: effect.Stat, value: sameStack.amount * sameStack.stacks, valueType: effect.Type === 'CostChange' ? normalizeCostChangeValueType(effect.ValueType) : undefined, uses: effect.Type === 'CostChange' ? sameStack.uses : undefined, expiresAt: sameStack.expiresAt })
         continue
       }
-      const active: ActiveEffect = { id: this.state.nextId++, targetId, sourceId: pending.issuerId, skillRef: pending.skillRef, effect, key, expiresAt, uses: effect.Uses ?? (effect.Type === 'CostChange' ? 1 : Number.POSITIVE_INFINITY), stacks: 1, amount: effectAmount(effect, pending.skillLevel, valueRow) }
+      const active: ActiveEffect = { id: this.state.nextId++, targetId, sourceId: pending.issuerId, skillRef: pending.skillRef, effect, key, expiresAt, uses: effect.Uses ?? (effect.Type === 'CostChange' ? 1 : Number.POSITIVE_INFINITY), stacks: 1, amount }
       this.active.push(active)
       if (runtime) this.applyRuntimeEffect(runtime, active, frame, runtimes)
       this.audit.push({ frame, issuerId: pending.issuerId, targetIds: [targetId], skillRef: pending.skillRef, effectIndex: pending.effectIndex, effectType: effect.Type, action: 'applied', detail: `${key}=${active.amount}`, effectId: active.id, stat: effect.Stat, value: active.amount, valueType: effect.Type === 'CostChange' ? normalizeCostChangeValueType(effect.ValueType) : undefined, uses: effect.Type === 'CostChange' ? active.uses : undefined, expiresAt })
       if (effect.Type === 'Buff' && pending.skillRef.kind === 'ex' && targetId === pending.issuerId && expiresAt != null) {
         this.maybeApplySelfExBuffSs(pending.issuerId, frame, expiresAt, runtimes)
+      }
+      if (pending.issuerId === 10130 && pending.skillRef.kind === 'ex' && targetId === 10130
+        && effect.Type === 'Special' && key === 'Buff_FormConversion') {
+        this.maybeEnhance10130Form(frame, expiresAt, pending, runtimes)
       }
     }
   }
@@ -405,6 +470,68 @@ export class EffectExecutor {
       const runtime = [...runtimes.values()].find(runtime => runtime.studentId === issuerId)
       if (runtime) this.applyRuntimeEffect(runtime, active, frame, runtimes)
       this.audit.push({ frame, issuerId, targetIds: [issuerId], skillRef: { kind: 'extra_passive' }, effectIndex: -1, effectType: effect.Type, action: 'applied', detail: `auto:self_ex_ss:${key}=${amount}`, effectId: active.id, stat: effect.Stat, value: amount, expiresAt })
+    }
+  }
+
+  /** 10130 昴：全自动射击形态实际生效时，若持有 3 层弹壳则消耗并开启强化普攻与 10 秒暴伤。 */
+  private maybeEnhance10130Form(frame: number, expiresAt: number | undefined, pending: PendingEffect, runtimes: Map<number, StudentRuntimeState>): void {
+    const stackIndex = this.active.findIndex(a => a.targetId === 10130 && a.effect.Type === 'Special' && a.key === 'CH0309_Public')
+    if (stackIndex < 0 || this.active[stackIndex].stacks < 3) return
+    this.removeActive(stackIndex, frame, runtimes, 'consumed')
+    const runtime = [...runtimes.values()].find(r => r.studentId === 10130)
+    const enhancedEffect: SkillEffect = {
+      Type: 'Special', Target: ['Self'], Key: 'Dummy_CH0309_FragmentAmmo',
+      Icon: 'Special_CH0309_Ex', Channel: 90163, Value: [[1]],
+    }
+    const existingEnhanced = this.active.findIndex(a => a.targetId === 10130 && a.effect.Channel === 90163)
+    if (existingEnhanced >= 0) this.removeActive(existingEnhanced, frame, runtimes, 'replaced')
+    const enhancedActive: ActiveEffect = {
+      id: this.state.nextId++, targetId: 10130, sourceId: 10130, skillRef: pending.skillRef,
+      effect: enhancedEffect, key: 'Dummy_CH0309_FragmentAmmo', expiresAt,
+      uses: Number.POSITIVE_INFINITY, stacks: 1, amount: 1,
+    }
+    this.active.push(enhancedActive)
+    if (runtime) this.applyRuntimeEffect(runtime, enhancedActive, frame, runtimes)
+    this.audit.push({
+      frame, issuerId: 10130, targetIds: [10130], skillRef: pending.skillRef, effectIndex: -1,
+      effectType: 'Special', action: 'applied', detail: 'Dummy_CH0309_FragmentAmmo=1',
+      effectId: enhancedActive.id, value: 1, expiresAt,
+    })
+    const critEffect = this.students.get(10130)?.Skills.P?.Effects[0]
+    if (!critEffect || critEffect.Type !== 'Buff') return
+    const slot = this.formation.slots.indexOf(10130)
+    const nsLevel = this.formation.publicSkillLevels?.[slot] ?? 10
+    const critAmount = effectAmount(critEffect, nsLevel, 0)
+    const critDuration = durationToFrames(critEffect.Duration, undefined, frame)
+    const critExpiresAt = critDuration == null ? undefined : frame + critDuration
+    const sameChannel = critEffect.Channel == null ? undefined
+      : this.active.find(a => a.targetId === 10130 && a.effect.Channel === critEffect.Channel)
+    if (sameChannel) this.removeActive(this.active.indexOf(sameChannel), frame, runtimes, 'replaced')
+    const critActive: ActiveEffect = {
+      id: this.state.nextId++, targetId: 10130, sourceId: 10130, skillRef: { kind: 'public' },
+      effect: critEffect, key: effectKey(critEffect), expiresAt: critExpiresAt,
+      uses: Number.POSITIVE_INFINITY, stacks: 1, amount: critAmount,
+    }
+    this.active.push(critActive)
+    if (runtime) this.applyRuntimeEffect(runtime, critActive, frame, runtimes)
+    this.audit.push({
+      frame, issuerId: 10130, targetIds: [10130], skillRef: { kind: 'public' }, effectIndex: 0,
+      effectType: 'Buff', action: 'applied', detail: `${critActive.key}=${critAmount}`,
+      effectId: critActive.id, stat: critEffect.Stat, value: critAmount, expiresAt: critExpiresAt,
+    })
+  }
+
+  endForm(issuerId: number, frame: number, runtimes: Map<number, StudentRuntimeState>): void {
+    const index = this.active.findIndex(a => a.targetId === issuerId && a.sourceId === issuerId && a.key === 'Buff_FormConversion')
+    if (index >= 0) this.removeActive(index, frame, runtimes, 'consumed')
+  }
+
+  endAutomaticSs(issuerId: number, frame: number, runtimes: Map<number, StudentRuntimeState>): void {
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      const item = this.active[i]
+      if (item.sourceId === issuerId && item.skillRef.kind === 'extra_passive') {
+        this.removeActive(i, frame, runtimes, 'expired')
+      }
     }
   }
 
@@ -447,12 +574,29 @@ export class EffectExecutor {
         }
       }
     }
+    if (active.effect.Type === 'Special' && active.key === 'Buff_FormConversion' && active.sourceId === 10130 && active.targetId === 10130) {
+      for (let i = this.active.length - 1; i >= 0; i--) {
+        const linked = this.active[i]
+        if (linked && linked.targetId === 10130 && linked.sourceId === 10130 && linked.effect.Type === 'Special'
+          && linked.key === 'Dummy_CH0309_FragmentAmmo' && linked.expiresAt === active.expiresAt) {
+          this.removeActive(i, frame, runtimes, action)
+        }
+      }
+    }
   }
 
   private dispel(targetId: EffectTargetId, frame: number, runtimes: Map<number, StudentRuntimeState>, pending: PendingEffect): void {
     const removable = new Set(rules.mechanics.dispelDefault)
-    for (let i = this.active.length - 1; i >= 0; i--) if (this.active[i]?.targetId === targetId && removable.has(this.active[i]!.effect.Type)) this.removeActive(i, frame, runtimes, 'dispelled')
-    this.audit.push({ frame, issuerId: pending.issuerId, targetIds: [targetId], skillRef: pending.skillRef, effectIndex: pending.effectIndex, effectType: 'Dispel', action: 'applied' })
+    const cap = pending.issuerId === 20058 && pending.skillRef.kind === 'ex' ? Math.ceil(pending.skillLevel / 2) : Infinity
+    let removed = 0
+    for (let i = this.active.length - 1; i >= 0 && removed < cap; i--) {
+      const active = this.active[i]
+      if (active?.targetId !== targetId || !removable.has(active.effect.Type)) continue
+      if (cap !== Infinity && active.effect.Type === 'Buff' && active.amount >= 0) continue
+      this.removeActive(i, frame, runtimes, 'dispelled')
+      removed++
+    }
+    this.audit.push({ frame, issuerId: pending.issuerId, targetIds: [targetId], skillRef: pending.skillRef, effectIndex: pending.effectIndex, effectType: 'Dispel', action: 'applied', value: removed })
   }
 
   private isFormationFull(): boolean {
@@ -463,7 +607,33 @@ export class EffectExecutor {
 
   private recordLedger(frame: number, pending: PendingEffect, targetId: EffectTargetId, effect: SkillEffect, value: number, detail?: string): void {
     const type = effect.Type as EffectLedgerEntry['effectType']
-    this.ledger.push({ frame, issuerId: pending.issuerId, targetId, skillRef: pending.skillRef, effectType: type, value, hits: effect.Hits?.length ?? 1, detail })
+    const entry: EffectLedgerEntry = {
+      ...(pending.actionId != null ? { actionId: pending.actionId } : {}),
+      effectIndex: pending.effectIndex,
+      frame,
+      issuerId: pending.issuerId,
+      targetId,
+      skillRef: pending.skillRef,
+      effectType: type,
+      value,
+      hits: effect.Hits?.length ?? 1,
+      detail,
+    }
+    if (this.env?.damage?.enabled && (type === 'Damage' || type === 'DamageDebuff')) {
+      const student = this.students.get(pending.issuerId)
+      entry.damage = targetId !== -1 || !student ? { status: 'unsupported', reasons: ['仅统计出战角色对敌方目标的伤害'] }
+        : estimateDamage({
+          student,
+          env: this.env,
+          config: this.env.damage,
+          pending,
+          scale: value,
+          attackerBuffs: snapshotDamageStats(this.active, pending.issuerId),
+          enemyBuffs: snapshotDamageStats(this.active, -1),
+          preBattle: this.preBattleByStudent?.get(pending.issuerId),
+        })
+    }
+    this.ledger.push(entry)
   }
 
   /** Special 状态一次施加/移除的层数：有效果数值按数值取整，否则按 1 层（历史语义）。 */

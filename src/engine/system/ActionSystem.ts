@@ -1,6 +1,7 @@
 import type { ActionEvent, ActionRecord, EffectAuditRecord, Intent, SchedulingDiagnostic, StudentRuntimeState } from '../model/types'
 import { StudentState } from '../model/types'
 import type { ResolvedSkill } from './SkillResolver'
+import type { AttackCompletion } from './normalAttackDamage'
 
 /** Successful executions only. No attack timings are inferred from animation data. */
 export class ActionSystem {
@@ -20,10 +21,24 @@ export class ActionSystem {
     this.onInterrupt = onInterrupt
   }
 
+  completeAttack(shot: AttackCompletion, frame: number): void {
+    const runtime = this.runtimes.get(shot.slot)!
+    const record: ActionRecord = {
+      recordId: String(this.records.length), studentId: runtime.studentId, slotIndex: shot.slot,
+      actionType: 'AA', startFrame: shot.start, effectFrame: shot.hit, endFrame: frame,
+      status: 'completed', wasInterrupted: false, isManualOverride: false, inForm: shot.form,
+    }
+    this.records.push(record)
+    runtime.ammoRemaining = shot.ammoAfter
+    runtime.attackCount++
+    this.emit(record, runtime, frame, 'completed', { ammoBefore: shot.ammoBefore, attackCountBefore: runtime.attackCount - 1 })
+  }
+
   startSkill(intent: Intent, ownerId: number, runtime: StudentRuntimeState, skill: ResolvedSkill, frame: number): string {
     this.interrupt(runtime, frame, 'skill:' + skill.action)
     const record = this.start(runtime, skill.action, frame, frame + skill.duration, {
       sourceEventId: intent.id, ownerId, skillRef: skill.ref,
+      targetIds: [...intent.targetIds],
       isManualOverride: intent.trigger?.source === 'manual',
     })
     return record.recordId

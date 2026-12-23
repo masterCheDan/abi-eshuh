@@ -19,6 +19,11 @@ export type WeaponType = 'AR' | 'FT' | 'GL' | 'HG' | 'MG' | 'MT' | 'RG' | 'RL' |
 
 export type BattleAdaptation = 0 | 1 | 2 | 3 | 4 | 5
 
+export type EquipmentCategory =
+  | 'Hat' | 'Gloves' | 'Shoes'
+  | 'Bag' | 'Badge' | 'Hairpin'
+  | 'Charm' | 'Watch' | 'Necklace'
+
 // ==================== 技能相关 ====================
 
 /**
@@ -54,7 +59,7 @@ export interface SkillEffect {
   Condition?: unknown
   /** 叠层标签 */
   StackLabel?: string
-  StackSame?: boolean
+  StackSame?: boolean | number
   // ── 以下为推导引擎额外需要的字段 ──
   /** 多段伤害分组标记 */
   Block?: number
@@ -78,6 +83,13 @@ export interface SkillEffect {
   Uses?: number
   /** 描述参数 ID (映射到父技能 Parameters 数组) */
   DescParamId?: number
+  /** Damage metadata retained from the source; IgnoreDef is the remaining DEF fraction /10000. */
+  IgnoreDef?: number[]
+  SourceStat?: string
+  ApplyStability?: boolean
+  OverrideSkillDamageType?: string
+  TargetHpRateModifier?: { MinHpRate: number; MaxHpRate: number; MultiplierMin: number; MultiplierMax: number }
+  StatModifier?: { Stat: string; Source: string; MinStatValue: number; MaxStatValue: number; MultiplierMin: number; MultiplierMax: number }
 }
 
 export interface ExSkill {
@@ -207,18 +219,24 @@ export interface Student {
   /** 室内战适性 */
   Indoor: BattleAdaptation
 
-  /** 攻击力（满级） */
+  /** 攻击力（1级 / 满级100） */
+  ATK1?: number
   ATK: number
-  /** 生命值（满级） */
+  /** 生命值（1级 / 满级100） */
+  HP1?: number
   HP: number
-  /** 防御力（满级） */
+  /** 防御力（1级 / 满级100） */
+  DEF1?: number
   DEF: number
-  /** 治愈力（满级） */
+  /** 治愈力（1级 / 满级100） */
+  HEAL1?: number
   HEAL: number
   Dodge: number
   Accuracy: number
   Crit: number
   CritDMG: number
+  /** Source stability; absent in legacy data, not silently inferred from weapon type. */
+  Stability?: number
 
   /** 弹药数 */
   Ammo: number
@@ -231,6 +249,10 @@ export interface Student {
 
   /** 好感度属性加成 */
   Favor: { t: string; v: number[] }[]
+  /** 同角色换装学生 ID 列表（用于换装羁绊加成） */
+  FavorAlts?: number[]
+  /** 3 个装备槽类别 */
+  Equipment?: EquipmentCategory[]
 
   Skills: StudentSkills
 
@@ -244,13 +266,33 @@ export interface Student {
   }>
 
   Weapon: {
+    ATK1?: number
     ATK: number
+    HP1?: number
     HP: number
+    HEAL1?: number
     HEAL: number
+    AdaptationType?: 'Street' | 'Outdoor' | 'Indoor'
+    AdaptationValue?: number
+    StatLevelUpType?: string
   }
 
   HasGear: boolean
+  /** 爱用品属性词条（T1 取 [i][0]，T2 取 [i][1]） */
+  GearStats?: {
+    StatType: string[]
+    StatValue: number[][]
+  }
 }
 
 /** 以 ID 为 key 的学生字典 */
 export type StudentDB = Record<string, Student>
+
+export interface MinifiedEquipmentTier {
+  tier: number
+  name: string
+  statType: string[]
+  maxValues: number[]
+}
+
+export type EquipmentDB = Record<EquipmentCategory, Record<string, MinifiedEquipmentTier>>

@@ -1,98 +1,303 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useStudentStore } from './stores/useStudentStore'
 import { restoreFromStorage } from './stores/squadTimeline'
 import { useSimulationStore } from './stores/useSimulationStore'
 import { useThemeStore, type ThemeMode } from './stores/useThemeStore'
+import { useSquadStore } from './stores/useSquadStore'
+import { useBossStore } from './stores/useBossStore'
+import { useTimelineStore } from './stores/useTimelineStore'
+import { useUiStore } from './stores/useUiStore'
 import { Timeline } from './components/timeline/Timeline'
 import { EventLog } from './components/timeline/EventLog'
 import { EffectAuditPanel } from './components/timeline/EffectAuditPanel'
+import { DamagePanel } from './components/timeline/DamagePanel'
+import { ExportDialog } from './components/timeline/ExportDialog'
+import { ImportDialog } from './components/timeline/ImportDialog'
 import { SquadPanel } from './components/squad/SquadPanel'
-import { NsSchedulingPanel } from './components/squad/NsSchedulingPanel'
 import { CardOrderEditor } from './components/squad/CardOrderEditor'
 import { SkillPanel } from './components/skill-panel/SkillPanel'
 import { BossPanel } from './components/boss-panel/BossPanel'
-import { I18nProvider, useI18n } from './i18n'
-import type { SupportedLocale } from './i18n'
+import { I18nProvider, useI18n, type SupportedLocale } from './i18n'
+import {
+  IconAutoTheme,
+  IconExport,
+  IconImport,
+  IconMoon,
+  IconSidebarLeft,
+  IconSidebarRight,
+  IconSun,
+  IconTrash,
+} from './components/common/Icons'
 
-const LOCALE_LABELS: Record<SupportedLocale, string> = {
-  zh: '中文',
-  en: 'English',
-  ja: '日本語',
+const LOCALE_SHORT: Record<SupportedLocale, string> = {
+  zh: '中',
+  en: 'EN',
+  ja: '日',
 }
-
-const THEME_LABELS: Record<ThemeMode, string> = { light: '☀ Light', dark: '🌙 Dark', auto: '🔄 Auto' }
 
 function AppContent() {
   const { loadStudents, getStudent } = useStudentStore()
-  const { locale, setLocale } = useI18n()
+  const { locale, setLocale, t } = useI18n()
   const { mode, setMode } = useThemeStore()
+
+  const leftOpen = useUiStore((s) => s.leftOpen)
+  const leftTab = useUiStore((s) => s.leftTab)
+  const toggleLeft = useUiStore((s) => s.toggleLeft)
+  const setLeftOpen = useUiStore((s) => s.setLeftOpen)
+  const setLeftTab = useUiStore((s) => s.setLeftTab)
+  const rightOpen = useUiStore((s) => s.rightOpen)
+  const rightTab = useUiStore((s) => s.rightTab)
+  const toggleRight = useUiStore((s) => s.toggleRight)
+  const setRightTab = useUiStore((s) => s.setRightTab)
+
+  const squadMode = useSquadStore((s) => s.config.mode)
+  const assignedCount = useSquadStore((s) => s.config.slots.filter((slot) => slot.student).length)
+  const selectedBoss = useBossStore((s) => s.getSelectedBoss())
+  const selectedTerrain = useBossStore((s) => s.selectedTerrain)
+  const selectedArmorType = useBossStore((s) => s.selectedArmorType)
+  const manualEventsCount = useTimelineStore((s) => s.lanes.reduce((acc, l) => acc + l.skills.length, 0))
+  const clearTimeline = useTimelineStore((s) => s.clearTimeline)
+  const auditCount = useSimulationStore((s) => s.result?.effectAudit.length ?? 0)
+
+  const [showExport, setShowExport] = useState(false)
+  const [showImport, setShowImport] = useState(false)
 
   useEffect(() => {
     loadStudents().then(() => {
       restoreFromStorage(getStudent)
-      // 初始推演
       useSimulationStore.getState().tick()
     })
   }, [loadStudents, getStudent])
 
+  const handleClearTimeline = () => {
+    if (manualEventsCount === 0) return
+    if (window.confirm(t.workspace.clear_confirm)) {
+      clearTimeline()
+    }
+  }
+
   return (
     <div className="h-screen flex flex-col text-[color:var(--text-primary)]" style={{ background: 'var(--bg-app)' }}>
-      {/* 顶部标题栏 */}
-      <header className="ba-header shrink-0 px-4 py-2 flex items-center justify-center relative">
-        <h1 className="text-2xl font-game tracking-wide">
-          <span className="text-[color:var(--text-primary)]">Abi-</span>
-          <span style={{ color: 'var(--accent)', textShadow: '0 0 10px var(--glow-cyan)' }}>Eshuh</span>
-        </h1>
-
-        <div className="absolute right-4 flex items-center gap-2">
-          {/* 主题切换 */}
-          <select
-            value={mode}
-            onChange={(e) => setMode(e.target.value as ThemeMode)}
-            className="ba-cut-btn text-xs px-2 py-1 border"
-            style={{ background: 'var(--bg-surface-alt)', color: 'var(--text-secondary)', borderColor: 'var(--border)' }}
+      {/* ═══ 顶部全局工作台 Header ═══ */}
+      <header className="ba-header shrink-0 px-3 py-2 flex items-center justify-between gap-3 flex-wrap">
+        {/* 左侧：左栏开关 + 品牌 + 当前战场概览胶囊 */}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={toggleLeft}
+            data-active={leftOpen}
+            aria-label={t.workspace.toggle_left}
+            title={t.workspace.toggle_left}
+            className="ba-icon-btn px-2"
           >
-            {Object.entries(THEME_LABELS).map(([key, label]) => (
-              <option key={key} value={key}>{label}</option>
-            ))}
-          </select>
+            <IconSidebarLeft size={15} />
+          </button>
 
-          {/* 语言切换 */}
-          <select
-            value={locale}
-            onChange={(e) => setLocale(e.target.value as SupportedLocale)}
-            className="ba-cut-btn text-xs px-2 py-1 border"
-            style={{ background: 'var(--bg-surface-alt)', color: 'var(--text-secondary)', borderColor: 'var(--border)' }}
+          <h1 className="text-xl font-game tracking-wide shrink-0 select-none">
+            <span className="text-[color:var(--text-primary)]">Abi-</span>
+            <span style={{ color: 'var(--accent)' }}>Eshuh</span>
+          </h1>
+
+          <button
+            type="button"
+            onClick={() => {
+              setLeftOpen(true)
+              setLeftTab('setup')
+            }}
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] truncate transition-colors hover:border-[var(--accent)]"
+            style={{ background: 'var(--bg-control)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+            title={t.workspace.tab_setup}
           >
-            {Object.entries(LOCALE_LABELS).map(([key, label]) => (
-              <option key={key} value={key}>{label}</option>
+            <span className="font-game text-[10px]" style={{ color: 'var(--accent)' }}>
+              {squadMode === 'normal' ? t.squad.normal : t.squad.total_assault}
+            </span>
+            <span style={{ color: 'var(--border)' }}>|</span>
+            <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+              {selectedBoss ? selectedBoss.Name : t.boss.none}
+            </span>
+            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              · {t.terrain[selectedTerrain]} · {t.armor[selectedArmorType] ?? selectedArmorType}
+            </span>
+          </button>
+        </div>
+
+        {/* 右侧：方案操作 + 主题分段胶囊 + 语言胶囊 + 右栏开关 */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button type="button" onClick={() => setShowImport(true)} className="ba-icon-btn">
+            <IconImport size={13} />
+            <span>{t.timeline.import_title}</span>
+          </button>
+          <button type="button" onClick={() => setShowExport(true)} className="ba-icon-btn">
+            <IconExport size={13} />
+            <span>{t.timeline.export}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleClearTimeline}
+            disabled={manualEventsCount === 0}
+            title={t.workspace.clear_timeline}
+            className="ba-icon-btn"
+          >
+            <IconTrash size={13} />
+            <span className="hidden md:inline">{t.workspace.clear_timeline}</span>
+          </button>
+
+          <span className="h-4 w-px mx-0.5 hidden sm:inline-block" style={{ background: 'var(--border)' }} />
+
+          {/* 主题胶囊 */}
+          <div className="ba-segmented" role="group" aria-label="Theme">
+            {([
+              ['light', t.workspace.theme_light, <IconSun key="sun" size={13} />],
+              ['dark', t.workspace.theme_dark, <IconMoon key="moon" size={13} />],
+              ['auto', t.workspace.theme_auto, <IconAutoTheme key="auto" size={13} />],
+            ] as const).map(([key, title, icon]) => (
+              <button
+                key={key}
+                type="button"
+                title={title}
+                aria-label={title}
+                data-active={mode === key}
+                onClick={() => setMode(key as ThemeMode)}
+                className="ba-segmented-item px-2 py-1"
+              >
+                {icon}
+              </button>
             ))}
-          </select>
+          </div>
+
+          {/* 语言胶囊 */}
+          <div className="ba-segmented" role="group" aria-label="Language">
+            {(Object.keys(LOCALE_SHORT) as SupportedLocale[]).map((loc) => (
+              <button
+                key={loc}
+                type="button"
+                data-active={locale === loc}
+                onClick={() => setLocale(loc)}
+                className="ba-segmented-item px-2 py-1 text-[10px]"
+              >
+                {LOCALE_SHORT[loc]}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleRight}
+            data-active={rightOpen}
+            aria-label={t.workspace.toggle_right}
+            title={t.workspace.toggle_right}
+            className="ba-icon-btn px-2"
+          >
+            <IconSidebarRight size={15} />
+          </button>
         </div>
       </header>
 
-      {/* 主内容区 */}
-      <div className="flex-1 flex gap-4 p-4 overflow-hidden">
-        {/* 左侧面板 */}
-        <aside className="shrink-0 flex flex-col gap-3 overflow-y-auto" style={{ width: 'clamp(400px, 28vw, 580px)' }}>
-          <BossPanel />
-          <SquadPanel />
-          <NsSchedulingPanel />
-          <CardOrderEditor />
-          <SkillPanel />
-        </aside>
+      {/* ═══ 主工作台三栏区 ═══ */}
+      <div className="app-workspace flex-1 flex gap-3 p-3 overflow-hidden">
+        {/* 左侧栏：可折叠 + 双 Tab（编队与环境 | 学生技能） */}
+        {leftOpen && (
+          <aside
+            className="app-sidebar shrink-0 flex flex-col gap-2.5 min-h-0"
+            style={{ width: 'clamp(330px, 24vw, 430px)' }}
+          >
+            <div className="ba-segmented w-full shrink-0">
+              <button
+                type="button"
+                data-active={leftTab === 'setup'}
+                onClick={() => setLeftTab('setup')}
+                className="ba-segmented-item flex-1 py-1.5"
+              >
+                {t.workspace.tab_setup}
+              </button>
+              <button
+                type="button"
+                data-active={leftTab === 'skills'}
+                onClick={() => setLeftTab('skills')}
+                className="ba-segmented-item flex-1 py-1.5"
+              >
+                <span>{t.workspace.tab_skills}</span>
+                {assignedCount > 0 && (
+                  <span
+                    className="text-[10px] px-1.5 py-px rounded-full font-mono"
+                    style={{
+                      background: leftTab === 'skills' ? 'var(--bg-surface)' : 'var(--bg-surface-alt)',
+                      color: leftTab === 'skills' ? 'var(--accent)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {assignedCount}
+                  </span>
+                )}
+              </button>
+            </div>
 
-        {/* 右侧时间轴 + 事件日志 */}
+            <div className="flex-1 overflow-y-auto min-h-0 flex flex-col gap-2.5 pr-0.5">
+              {leftTab === 'setup' ? (
+                <>
+                  <BossPanel />
+                  <SquadPanel />
+                  <CardOrderEditor />
+                </>
+              ) : (
+                <SkillPanel />
+              )}
+            </div>
+          </aside>
+        )}
+
+        {/* 中央时间轴 + 右侧可折叠检查栏 */}
         <main className="flex-1 min-w-0 flex gap-3">
           <div className="flex-1 min-w-0">
             <Timeline />
           </div>
-          <aside className="shrink-0 flex flex-col gap-3" style={{ width: 'clamp(200px, 14vw, 300px)' }}>
-            <div className="flex-1 min-h-0"><EventLog /></div>
-            <EffectAuditPanel />
-          </aside>
+
+          {rightOpen && (
+            <aside
+              className="shrink-0 flex flex-col gap-2.5 min-h-0"
+              style={{ width: 'clamp(250px, 18vw, 330px)' }}
+            >
+              <div className="ba-segmented w-full shrink-0">
+                <button
+                  type="button"
+                  data-active={rightTab === 'log'}
+                  onClick={() => setRightTab('log')}
+                  className="ba-segmented-item flex-1 py-1.5"
+                >
+                  {t.workspace.tab_log}
+                </button>
+                <button
+                  type="button"
+                  data-active={rightTab === 'audit'}
+                  onClick={() => setRightTab('audit')}
+                  className="ba-segmented-item flex-1 py-1.5"
+                >
+                  <span>{t.workspace.tab_audit}</span>
+                  {auditCount > 0 && (
+                    <span
+                      className="text-[10px] px-1.5 py-px rounded-full font-mono"
+                      style={{
+                        background: rightTab === 'audit' ? 'var(--bg-surface)' : 'var(--bg-surface-alt)',
+                        color: rightTab === 'audit' ? 'var(--accent)' : 'var(--text-muted)',
+                      }}
+                    >
+                      {auditCount}
+                    </span>
+                  )}
+                </button>
+              </div>
+
+              <div className="flex-1 min-h-0">
+                {rightTab === 'log' ? <EventLog /> : <EffectAuditPanel />}
+              </div>
+
+              <DamagePanel />
+            </aside>
+          )}
         </main>
       </div>
+
+      {showExport && <ExportDialog onClose={() => setShowExport(false)} />}
+      {showImport && <ImportDialog onClose={() => setShowImport(false)} />}
     </div>
   )
 }

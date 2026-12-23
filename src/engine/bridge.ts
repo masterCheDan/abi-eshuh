@@ -94,6 +94,7 @@ export function buildBattleEnv(
 
 /** 一键运行所需的完整纯输入。 */
 export interface RunSimulationInput {
+  damage?: BattleEnv['damage']
   nsScheduling?: import('./model/types').NsSchedulingConfig
   maxFrame?: number
   lanes: StudentLane[]
@@ -128,6 +129,7 @@ export function runSimulation(input: RunSimulationInput) {
 
   const engine = new SimulationEngine()
   const env = buildBattleEnv(bossId, difficulty, armorType, terrain, maxFrame)
+  if (input.damage) env.damage = input.damage
   const formation = buildFormation(lanes, deckOrder, slotLevels)
 
   engine.loadBattle(env, formation, students)

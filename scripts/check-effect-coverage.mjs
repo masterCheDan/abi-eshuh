@@ -8,7 +8,7 @@ const read = path => JSON.parse(readFileSync(new URL(path, root), 'utf8'))
 const report = checkCoverage(read('src/data/students.min.json'), read('src/domain/rules/catalog.json'))
 // Load real TS handlers using the existing runner, selecting only the binding test.
 // Keep CLI verification limited to bindings; the complete test suite has its own CI step.
-const binding = spawnSync(process.execPath, [fileURLToPath(new URL('node_modules/vitest/vitest.mjs', root)), 'run', 'src/domain/rules/catalogBindings.test.ts', '--reporter=json'], {
+const binding = spawnSync(process.execPath, [fileURLToPath(new URL('node_modules/vitest/vitest.mjs', root)), 'run', 'src/domain/rules/catalogCoverage.test.ts', '--reporter=json'], {
   cwd: fileURLToPath(root), encoding: 'utf8', timeout: 60_000, maxBuffer: 4 * 1024 * 1024,
 })
 if (binding.error || binding.status !== 0) {

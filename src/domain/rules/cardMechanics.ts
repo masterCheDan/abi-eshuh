@@ -139,6 +139,8 @@ export const CARD_MECHANICS: readonly CardMechanic[] = [
   { kind: 'behavior', studentId: 16014, behaviorId: 'riding-executor', externalTriggerSkillIds: ['CH0077RidingEx01'] },
   // 莉音：重新抓取自身卡并复制所选 STRIKER 的当前 EX 状态，一次后还原。
   { kind: 'behavior', studentId: 20041, behaviorId: 'copy-target' },
+  // 拉娜：卡牌属于拉娜、执行主体为幼犬号；骑乘 EX 需手动触发且带 external_state 事实。
+  { kind: 'behavior', studentId: 26017, behaviorId: 'riding-executor', externalTriggerSkillIds: ['SM032201Ex01'] },
 ]
 
 export function cardMechanic(studentId: number): CardMechanic | undefined {

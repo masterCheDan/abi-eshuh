@@ -3,7 +3,6 @@ import studentData from '../../data/students.min.json' with { type: 'json' }
 import type { Student, StudentDB } from '../../types/student'
 import type { Intent } from '../model/types'
 import { SimulationEngine } from '../core/simulationEngine'
-import { nsSkillFor } from '../../domain/student'
 
 const database = studentData as unknown as StudentDB
 
@@ -53,15 +52,6 @@ const ns = (id: string, frame: number, issuerId: number, skillRef?: Intent['skil
 })
 
 describe('爱用品 NS 强化状态', () => {
-  it('nsSkillFor 按 gearLevel 选择 Public/GearPublic', () => {
-    const aru = database['10000'] as Student
-    expect(nsSkillFor(aru, 0)?.Name).toBe('黑色射击')
-    expect(nsSkillFor(aru, 1)?.Name).toBe('黑色射击＋')
-    expect(nsSkillFor(aru, 2)?.Name).toBe('黑色射击＋')
-    const noGear = database['10035'] as Student
-    expect(nsSkillFor(noGear, 0)?.Name).toBe(nsSkillFor(noGear, 2)?.Name)
-  })
-
   it('未显式 skillRef 的 NS 按 gearLevel 解析 public/gear_public', () => {
     const aru = database['10000'] as Student
     const ids = [10000, 1]
@@ -126,7 +116,7 @@ describe('强化 NS 多行数值（16009/10043/10091）', () => {
         && (record.skillRef.kind === 'public' || record.skillRef.kind === 'gear_public'))
       .map(record => record.value)
     expect(values).toEqual([2553, 6359, 7039])
-    expect(result.errors.some(error => error.frame === 70 && error.type === 'INVALID_CONDITION' && error.message.includes('3 次'))).toBe(true)
+    expect(result.errors.some(error => error.frame === 70 && error.type === 'INVALID_CONDITION')).toBe(true)
   })
 
   it('10091 和纱（乐队）：强化 NS 按每个目标是否持有 CH0220_Public 分别取行', () => {

@@ -1,7 +1,7 @@
 {
   "version": 1,
   "nsScheduling": {
-    "version": 1,
+    "version": 2,
     "policies": {
       "cast_reset": {
         "id": "scheduler.cast-reset.v1",
@@ -16,20 +16,662 @@
         "failure": "reject_cycle"
       }
     },
+    "groups": {
+      "ex_target_buff": {
+        "id": "scheduler.group.ex-target-buff.v2",
+        "handler": "scheduler.action",
+        "status": "partial",
+        "strategy": "自身成功施放常规 EX 时捕获唯一前锋目标；空闲后施放 NS，按等级和生效帧建立增益",
+        "limitations": "仅继承明确的唯一在编前锋目标；不猜测替代目标，不自动执行召唤物目标；沿用动作空闲等待约定"
+      },
+      "staged_self_buff": {
+        "id": "scheduler.group.staged-self-buff.v2",
+        "handler": "scheduler.interval",
+        "status": "partial",
+        "strategy": "按成功施放次数依次使用第 1/2/3 行效果，第三次后停止；永久状态由后续施放覆盖，强化版本第三次生效控制强化与必定暴击",
+        "limitations": "仅登记泳装若藻基础与强化 NS；不模拟真实血量与站位"
+      },
+      "self_buff": {
+        "id": "scheduler.group.self-buff.v1",
+        "handler": "scheduler.interval",
+        "status": "partial",
+        "strategy": "固定周期向自身建立属性增益；按实际技能等级、生效帧和有限持续时间更新状态",
+        "limitations": "仅实现周期调度与属性状态；不据此推导完整伤害、攻速变化后的普攻与换弹时序"
+      },
+      "enemy_debuff": {
+        "id": "scheduler.group.enemy-debuff.v1",
+        "handler": "scheduler.interval",
+        "status": "partial",
+        "strategy": "固定周期向本方案的单一敌方占位建立减益；按实际技能等级、生效帧和持续时间更新状态",
+        "limitations": "仅实现周期调度与敌方属性状态；不模拟敌方真实数值、行动、范围命中或多个敌方目标"
+      },
+      "ex_action": {
+        "id": "scheduler.ns.ex_action",
+        "handler": "scheduler.action",
+        "status": "partial",
+        "strategy": "按 EX 次数触发的通用自动 NS（含自身/队友 EX 计数与可选冷却）",
+        "limitations": "友方目标需由用户在 NS 卡片上指定；不猜测随机或血量目标"
+      }
+    },
     "skills": {
       "10012": {
-        "P": { "stats": ["AttackPower_Coefficient"], "scope": "固定自身增益；效果按现有属性状态执行，不推导普攻伤害" },
-        "G": { "stats": ["AttackPower_Coefficient", "DefensePower_Coefficient"], "scope": "固定自身双属性增益；效果按现有属性状态执行，不推导普攻伤害" }
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每40秒建立自身攻击增益，持续20秒"
+        },
+        "G": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient",
+            "DefensePower_Coefficient"
+          ],
+          "scope": "每40秒建立自身攻击与防御增益，持续20秒"
+        }
+      },
+      "10021": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "CriticalDamageRate_Coefficient"
+          ],
+          "scope": "每35秒建立自身暴击伤害增益，持续30秒"
+        }
+      },
+      "10026": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "DodgePoint_Coefficient"
+          ],
+          "scope": "每30秒建立自身回避增益，持续23秒"
+        }
       },
       "10028": {
-        "P": { "stats": ["AttackPower_Coefficient"], "scope": "基础 NS 固定自身攻击增益；爱用品 NS 的 Cost 回复尚缺实现，不能继承此资格" }
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每35秒建立自身攻击增益，持续23秒；此登记仅适用基础NS"
+        }
+      },
+      "10041": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每50秒建立自身攻击增益，持续40秒"
+        },
+        "G": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient",
+            "DefensePenetration_Base"
+          ],
+          "scope": "每50秒建立自身攻击与防御贯穿增益，持续40秒"
+        }
+      },
+      "10043": {
+        "P": {
+          "group": "staged_self_buff",
+          "stats": [
+            "AttackPower_Coefficient",
+            "DamagedRatio2_Coefficient"
+          ],
+          "scope": "基础 NS 每60秒递进永久攻击增益及承伤代价，第三次成功施放后停止",
+          "minVersion": 2,
+          "maxCasts": 3
+        },
+        "G": {
+          "group": "staged_self_buff",
+          "stats": [
+            "AttackPower_Coefficient",
+            "DamagedRatio2_Coefficient",
+            "OppressionPower_Base"
+          ],
+          "scope": "强化 NS 每60秒递进永久攻击增益及承伤代价，第三次生效控制强化与必定暴击后停止",
+          "minVersion": 2,
+          "maxCasts": 3
+        }
+      },
+      "10049": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每30秒建立自身攻击增益，持续25秒"
+        }
+      },
+      "10057": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每40秒建立自身攻击增益，持续30秒"
+        }
+      },
+      "10061": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackSpeed_Coefficient"
+          ],
+          "scope": "每40秒建立自身攻击速度增益，持续30秒"
+        }
+      },
+      "10071": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "DodgePoint_Coefficient"
+          ],
+          "scope": "每30秒建立自身回避增益，持续25秒"
+        }
+      },
+      "10076": {
+        "P": {
+          "group": "ex_action",
+          "minVersion": 2,
+          "scope": "除自身外我方使用 5 次常规 EX 后释放（需用户指定友方目标）",
+          "trigger": {
+            "kind": "ex_count",
+            "count": 5,
+            "phase": "started",
+            "scope": "other_allies",
+            "regularOnly": true
+          }
+        }
+      },
+      "10077": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "EnhanceSonicRate_Base"
+          ],
+          "scope": "每30秒建立自身振动特效加算；技能1至9级持续20秒，10级持续25秒",
+          "durationByLevel": {
+            "0": [
+              20000,
+              20000,
+              20000,
+              20000,
+              20000,
+              20000,
+              20000,
+              20000,
+              20000,
+              25000
+            ]
+          }
+        }
+      },
+      "10088": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "CriticalDamageRate_Coefficient"
+          ],
+          "scope": "每25秒建立自身暴击伤害增益，持续16秒"
+        }
+      },
+      "10091": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每35秒建立自身攻击增益，持续26秒；此登记仅适用基础NS"
+        }
+      },
+      "10095": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每30秒建立自身攻击增益，持续23秒"
+        }
+      },
+      "10096": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "DamagedRatio2_Coefficient"
+          ],
+          "scope": "每40秒建立自身受到伤害减少状态，持续30秒"
+        }
+      },
+      "10101": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每30秒建立自身攻击增益，持续20秒"
+        }
+      },
+      "10104": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每30秒建立自身攻击增益，持续20秒"
+        }
+      },
+      "10106": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient",
+            "AttackSpeed_Coefficient"
+          ],
+          "scope": "每35秒建立自身攻击与攻击速度增益，持续25秒"
+        }
+      },
+      "10107": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "EnhanceSonicRate_Base"
+          ],
+          "scope": "每30秒建立自身振动特效加算；技能1至9级持续20秒，10级持续25秒",
+          "durationByLevel": {
+            "0": [
+              20000,
+              20000,
+              20000,
+              20000,
+              20000,
+              20000,
+              20000,
+              20000,
+              20000,
+              25000
+            ]
+          }
+        }
+      },
+      "10109": {
+        "P": {
+          "group": "ex_action",
+          "minVersion": 2,
+          "scope": "自身完成 2 次常规 EX 后释放自身 30 秒回费 Buff",
+          "trigger": {
+            "kind": "ex_count",
+            "count": 2,
+            "phase": "completed",
+            "scope": "self",
+            "regularOnly": true
+          }
+        }
+      },
+      "10111": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "EnhancePierceRate_Base"
+          ],
+          "scope": "每35秒建立自身贯通特效加算，持续25秒"
+        }
+      },
+      "10113": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "HealPower_Coefficient",
+            "AttackSpeed_Coefficient"
+          ],
+          "scope": "每40秒建立自身治愈力与攻击速度增益，持续30秒"
+        }
+      },
+      "10121": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "EnhancePierceRate_Base"
+          ],
+          "scope": "每35秒建立自身贯通特效加算，持续30秒"
+        }
+      },
+      "10122": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "EnhanceSonicRate_Base"
+          ],
+          "scope": "每40秒建立自身振动特效加算，持续33秒"
+        }
+      },
+      "10127": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackSpeed_Coefficient"
+          ],
+          "scope": "每30秒建立自身攻击速度增益，持续22秒"
+        }
+      },
+      "10133": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "CriticalDamageRate_Coefficient"
+          ],
+          "scope": "每35秒建立自身暴击伤害增益，持续30秒"
+        }
+      },
+      "13004": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每30秒建立自身攻击增益，持续20秒"
+        },
+        "G": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient",
+            "AccuracyPoint_Coefficient"
+          ],
+          "scope": "每30秒建立自身攻击与命中增益，持续20秒"
+        }
+      },
+      "13011": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AccuracyPoint_Coefficient"
+          ],
+          "scope": "每30秒建立自身命中增益，持续20秒；此登记仅适用基础NS"
+        }
+      },
+      "13013": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每30秒建立自身攻击增益，持续20秒"
+        },
+        "G": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient",
+            "CriticalPoint_Coefficient"
+          ],
+          "scope": "每30秒建立自身攻击与暴击增益，持续20秒"
+        }
+      },
+      "16000": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "DefensePower_Coefficient"
+          ],
+          "scope": "每20秒建立自身防御增益，持续20秒"
+        }
+      },
+      "16006": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每35秒建立自身攻击增益，持续30秒"
+        },
+        "G": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每35秒建立自身攻击增益，持续30秒；使用爱用品强化数值"
+        }
+      },
+      "16009": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "AttackPower_Coefficient"
+          ],
+          "scope": "每30秒建立自身攻击增益，持续20秒；此登记仅适用基础NS"
+        }
+      },
+      "16013": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "CriticalPoint_Coefficient"
+          ],
+          "scope": "每30秒建立自身暴击增益，持续25秒"
+        }
+      },
+      "16017": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "DefensePower_Coefficient"
+          ],
+          "scope": "每40秒建立自身防御增益，持续32秒"
+        }
+      },
+      "20033": {
+        "P": {
+          "group": "enemy_debuff",
+          "stats": [
+            "DefensePower_Coefficient"
+          ],
+          "scope": "每55秒向单一敌方占位建立防御减少状态，持续35秒；圆形范围不展开为其他敌人"
+        }
+      },
+      "20040": {
+        "P": {
+          "group": "enemy_debuff",
+          "stats": [
+            "CriticalDamageResistRate_Coefficient"
+          ],
+          "scope": "每35秒向单一敌方占位建立暴击伤害抵抗减少状态，持续25秒"
+        }
+      },
+      "20042": {
+        "P": {
+          "group": "self_buff",
+          "stats": [
+            "EnhanceExplosionRate_Base"
+          ],
+          "scope": "每45秒建立自身爆发特效加算，持续25秒"
+        }
+      },
+      "20045": {
+        "P": {
+          "group": "ex_action",
+          "minVersion": 2,
+          "scope": "除自身外我方使用 7 次常规 EX 后释放（需用户指定友方目标）",
+          "trigger": {
+            "kind": "ex_count",
+            "count": 7,
+            "phase": "started",
+            "scope": "other_allies",
+            "regularOnly": true
+          }
+        }
+      },
+      "20054": {
+        "P": {
+          "group": "ex_target_buff",
+          "stats": [
+            "CriticalDamageRate_Coefficient"
+          ],
+          "scope": "自身成功使用常规 EX 后对该次明确指定的唯一前锋目标提供暴伤增益，持续30秒；受动作占用时等待",
+          "minVersion": 2,
+          "trigger": {
+            "kind": "ex_count",
+            "count": 1,
+            "phase": "started",
+            "scope": "self",
+            "regularOnly": true
+          }
+        }
+      },
+      "20057": {
+        "P": {
+          "group": "ex_action",
+          "minVersion": 2,
+          "scope": "自身使用常规 EX 后对敌方造成伤害，冷却 8 秒",
+          "trigger": {
+            "kind": "ex_count",
+            "count": 1,
+            "phase": "started",
+            "scope": "self",
+            "regularOnly": true,
+            "cooldownSeconds": 8
+          }
+        }
+      },
+      "23000": {
+        "P": {
+          "group": "enemy_debuff",
+          "stats": [
+            "AttackSpeed_Coefficient"
+          ],
+          "scope": "每25秒向单一敌方占位建立攻击速度减少状态，持续30秒"
+        }
+      },
+      "26016": {
+        "P": {
+          "group": "enemy_debuff",
+          "stats": [
+            "CriticalDamageResistRate_Coefficient"
+          ],
+          "scope": "每35秒向单一敌方占位建立暴击伤害抵抗减少状态，持续27秒"
+        }
       }
     },
     "manualOnly": {
-      "10000": { "P": "概率分支没有完整结构化触发事实", "G": "概率分支没有完整结构化触发事实" },
-      "10015": { "P": "能量充能状态尚未随 NS 完整执行", "G": "能量充能状态尚未随 NS 完整执行" },
-      "10028": { "G": "强化 NS 缺少直接 Cost 回复效果" },
-      "20000": { "P": "目标选择依赖敌方真实血量", "G": "目标与倍率依赖敌方真实血量" }
+      "10000": {
+        "P": "概率分支没有完整结构化触发事实",
+        "G": "强化NS虽不再有概率分支，但伤害缺少生效帧"
+      },
+      "10002": {
+        "P": "伤害缺少生效帧"
+      },
+      "10007": {
+        "P": "漆弹标记尚未随减防效果完整建立"
+      },
+      "10008": {
+        "P": "愤怒状态缺少明确结束时间",
+        "G": "愤怒状态持续时间及强化EX倍率尚未完整执行"
+      },
+      "10015": {
+        "P": "能量充能状态尚未随 NS 完整执行",
+        "G": "能量充能状态尚未随 NS 完整执行"
+      },
+      "10016": {
+        "P": "治疗目标依赖我方真实血量",
+        "G": "治疗目标依赖我方真实血量，桃井目标效果需单独解析"
+      },
+      "10028": {
+        "G": "强化 NS 缺少直接 Cost 回复效果"
+      },
+      "10029": {
+        "P": "目标依赖距离与弹跳路径，需要手动选择"
+      },
+      "10030": {
+        "P": "目标依赖与自身的距离，需要手动选择"
+      },
+      "10035": {
+        "P": "目标依赖自身周围的实际站位，需要手动选择"
+      },
+      "10036": {
+        "P": "目标依赖敌方真实血量",
+        "G": "目标依赖敌方真实血量及弹射对象"
+      },
+      "10042": {
+        "P": "烟雾范围与进入、离开时点需要手动确认"
+      },
+      "10044": {
+        "P": "目标依赖自身周围的实际站位，需要手动选择"
+      },
+      "10065": {
+        "P": "附加特殊状态及等级相关持续时间尚未完整登记",
+        "G": "开局触发、附加特殊状态及等级相关持续时间尚未完整登记"
+      },
+      "10081": {
+        "P": "特殊层数授予及其上限尚未随NS完整执行"
+      },
+      "10082": {
+        "P": "附加特殊状态尚未随NS完整执行"
+      },
+      "10083": {
+        "P": "目标与倍率依赖自身周围的实际站位和人数"
+      },
+      "10085": {
+        "P": "目标依赖自身周围的实际站位，需要手动选择"
+      },
+      "10091": {
+        "G": "全前锋增益需按每个目标的乐队状态分别选择倍率"
+      },
+      "10098": {
+        "P": "盾牌装备需记录受到伤害次数后解除"
+      },
+      "10124": {
+        "P": "倍率依赖特殊层数，需要完成层数生命周期"
+      },
+      "10128": {
+        "P": "目标依赖自身周围的实际站位，需要手动选择"
+      },
+      "10146": {
+        "P": "开局触发和附加特殊状态尚未完整登记"
+      },
+      "13011": {
+        "G": "强化增益仅作用于绿及绿（女仆），数据中的全前锋目标需要修正"
+      },
+      "13014": {
+        "P": "开局触发和特殊层数授予尚未完整登记"
+      },
+      "16009": {
+        "G": "倍率需按编队内除自身外的忍术研究部学生数选择"
+      },
+      "16018": {
+        "P": "召唤物攻速效果需验证在场数量并单独解析目标"
+      },
+      "16019": {
+        "P": "能量充能状态尚未随NS完整执行"
+      },
+      "20000": {
+        "P": "目标选择依赖敌方真实血量",
+        "G": "目标与倍率依赖敌方真实血量"
+      },
+      "20013": {
+        "P": "目标依赖敌方实际攻击力排序"
+      },
+      "20025": {
+        "P": "效果生效帧晚于当前登记的技能动作结束帧，时序需要核实"
+      },
+      "23003": {
+        "P": "减益缺少生效帧",
+        "G": "强化减益缺少生效帧"
+      },
+      "23005": {
+        "P": "目标依赖实际站位，需要手动选择",
+        "G": "一次性保护状态和血量触发治疗尚未完整执行"
+      },
+      "26002": {
+        "P": "目标依赖敌方实际攻击力排序"
+      },
+      "26003": {
+        "P": "治疗目标依赖我方真实血量"
+      },
+      "26012": {
+        "P": "最多6名非后援目标需与召唤物在场状态共同解析"
+      }
     }
   },
   "actions": {
@@ -64,15 +706,61 @@
       "pendingEffectsOnInterrupt": "已生效效果保留；尚未生效效果缺少逐技能取消或保留规则",
       "frameComposition": "待核实准备、前摇、攻击、后摇及间隔的组合与攻速作用范围"
     },
-    "normalFields": ["Effects", "Frames", "Radius", "FormChange", "FixedFrameRate"],
-    "requiredFrames": ["AttackEnterDuration", "AttackStartDuration", "AttackEndDuration", "AttackBurstRoundOverDelay", "AttackIngDuration", "AttackReloadDuration"],
-    "optionalFrames": ["AttackReadyStartDuration", "AttackReadyEndDuration"],
-    "effectFields": ["Type", "Hits", "Scale", "Block", "Condition", "CriticalCheck", "IgnoreDef", "OverrideSkillDamageType", "StatModifier", "AdditionalDamage", "ExcludeDesc"],
-    "statModifierFields": ["Stat", "Source", "MinStatValue", "MaxStatValue", "MultiplierMin", "MultiplierMax"],
-    "statModifierStats": ["AttackSpeed", "EnhanceExDamageRate"],
-    "statModifierSources": ["Caster"],
-    "overrideDamageTypes": ["Ex"],
-    "radiusTypes": ["Fan", "Circle", "Obb"],
+    "normalFields": [
+      "Effects",
+      "Frames",
+      "Radius",
+      "FormChange",
+      "FixedFrameRate"
+    ],
+    "requiredFrames": [
+      "AttackEnterDuration",
+      "AttackStartDuration",
+      "AttackEndDuration",
+      "AttackBurstRoundOverDelay",
+      "AttackIngDuration",
+      "AttackReloadDuration"
+    ],
+    "optionalFrames": [
+      "AttackReadyStartDuration",
+      "AttackReadyEndDuration"
+    ],
+    "effectFields": [
+      "Type",
+      "Hits",
+      "Scale",
+      "Block",
+      "Condition",
+      "CriticalCheck",
+      "IgnoreDef",
+      "OverrideSkillDamageType",
+      "StatModifier",
+      "AdditionalDamage",
+      "ExcludeDesc"
+    ],
+    "statModifierFields": [
+      "Stat",
+      "Source",
+      "MinStatValue",
+      "MaxStatValue",
+      "MultiplierMin",
+      "MultiplierMax"
+    ],
+    "statModifierStats": [
+      "AttackSpeed",
+      "EnhanceExDamageRate"
+    ],
+    "statModifierSources": [
+      "Caster"
+    ],
+    "overrideDamageTypes": [
+      "Ex"
+    ],
+    "radiusTypes": [
+      "Fan",
+      "Circle",
+      "Obb"
+    ],
     "dependencies": {
       "stats": {
         "AttackSpeed_Base": "攻速基础值修改尚未映射到动作阶段",
@@ -104,8 +792,8 @@
         "id": "effect.Damage",
         "handler": "effect.ledger",
         "status": "partial",
-        "strategy": "使用 ledger 路径处理 Damage",
-        "limitations": "仅覆盖当前调度、状态或审计行为；不包含真实血量结算，完整生命周期与逐技能例外需后续验收"
+        "strategy": "记录原始倍率；开启伤害估算时按生效时点的属性与目标参数生成期望伤害和因子",
+        "limitations": "不扣减血量；未知机制、复合装甲和中断后未确认命中不计入；缺失命中帧与多段快照假设明确标注"
       },
       "Heal": {
         "id": "effect.Heal",
@@ -125,8 +813,8 @@
         "id": "effect.DamageDebuff",
         "handler": "effect.ledger",
         "status": "partial",
-        "strategy": "使用 ledger 路径处理 DamageDebuff",
-        "limitations": "仅覆盖当前调度、状态或审计行为；不包含真实血量结算，完整生命周期与逐技能例外需后续验收"
+        "strategy": "按现有 ledger 的各跳生效时点估算持续伤害，逐跳读取属性并按不暴击、必中计算",
+        "limitations": "不扣减血量；增幅、额外跳数与未支持字段不计入；跳数与时间沿用效果调度器，并非完整游戏 DoT 模拟"
       },
       "Regen": {
         "id": "effect.Regen",
@@ -189,6 +877,48 @@
         "status": "partial",
         "strategy": "使用 active 路径处理 Accumulation",
         "limitations": "仅覆盖当前调度、状态或审计行为；不包含真实血量结算，完整生命周期与逐技能例外需后续验收"
+      },
+      "AddCost": {
+        "id": "effect.AddCost",
+        "handler": "effect.active",
+        "status": "partial",
+        "strategy": "记录技能 Cost 回复/增减效果",
+        "limitations": "仅记录结构化 Cost 变更事件，实际数值由引擎规则处理"
+      },
+      "HealByHit": {
+        "id": "effect.HealByHit",
+        "handler": "effect.active",
+        "status": "state_only",
+        "strategy": "保留命中回复效果",
+        "limitations": "尚未模拟实时血量变化"
+      },
+      "CostOverload": {
+        "id": "effect.CostOverload",
+        "handler": "effect.active",
+        "status": "partial",
+        "strategy": "保留 Cost 透支结构化效果，实际借用上限由 CostOverload 规则维护",
+        "limitations": "仅在显式登记的学生规则下生效"
+      },
+      "ExtraCostChange": {
+        "id": "effect.ExtraCostChange",
+        "handler": "effect.active",
+        "status": "state_only",
+        "strategy": "保留额外技能 Cost 变更效果",
+        "limitations": "尚未接入自动额外费用修正计算"
+      },
+      "TacticalShield": {
+        "id": "effect.TacticalShield",
+        "handler": "effect.active",
+        "status": "state_only",
+        "strategy": "保留战术护盾状态效果",
+        "limitations": "尚未模拟护盾吸收与破碎"
+      },
+      "TacticalShieldHealByHit": {
+        "id": "effect.TacticalShieldHealByHit",
+        "handler": "effect.active",
+        "status": "state_only",
+        "strategy": "保留战术护盾受击回复效果",
+        "limitations": "尚未模拟实时护盾与血量变化"
       }
     },
     "conditions": {
@@ -606,6 +1336,13 @@
         "status": "state_only",
         "strategy": "保存为活动属性修正器",
         "limitations": "不承诺将属性修正反馈到真实伤害、动作或血量计算"
+      },
+      "DamageRatio2_Base": {
+        "id": "stat.DamageRatio2_Base",
+        "handler": "stat.active",
+        "status": "state_only",
+        "strategy": "保存伤害倍率基础修正属性并生成审计",
+        "limitations": "尚未计入伤害估算乘区"
       }
     },
     "specials": {
@@ -765,6 +1502,125 @@
         "status": "partial",
         "strategy": "使用共享乐队层数配置维护计数、衰减、累计授予及倍率",
         "limitations": "衰减/累计授予审计、封顶溢出贡献及活动效果移除后的计数一致性仍待完整生命周期验收"
+      },
+      "Buff_FormConversion": {
+        "id": "special.Buff_FormConversion",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Buff_StatusAdd_Immortal": {
+        "id": "special.Buff_StatusAdd_Immortal",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_Neru_Rage": {
+        "id": "special.Dummy_Neru_Rage",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_Wakamo_Swimsuit_GearPublic_Lv3": {
+        "id": "special.Dummy_Wakamo_Swimsuit_GearPublic_Lv3",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_CH0067_ExAdditionalDamageCheck": {
+        "id": "special.Dummy_CH0067_ExAdditionalDamageCheck",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_CH0187_Energy03": {
+        "id": "special.Dummy_CH0187_Energy03",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_CH0224_Effect_GearPublicZeal": {
+        "id": "special.Dummy_CH0224_Effect_GearPublicZeal",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_CH0239_Sneak": {
+        "id": "special.Dummy_CH0239_Sneak",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_CH0280_Battle": {
+        "id": "special.Dummy_CH0280_Battle",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_CH0309_FragmentAmmo": {
+        "id": "special.Dummy_CH0309_FragmentAmmo",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_Karin_GearPublic_Self": {
+        "id": "special.Dummy_Karin_GearPublic_Self",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_Shimiko_GearPublic_Self": {
+        "id": "special.Dummy_Shimiko_GearPublic_Self",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_ChangeSkillCardToCopiedCard": {
+        "id": "special.Dummy_ChangeSkillCardToCopiedCard",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_SantaGift_CountCheck": {
+        "id": "special.Dummy_SantaGift_CountCheck",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Dummy_Melody_Check01": {
+        "id": "special.Dummy_Melody_Check01",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Debuff_AmplifyDoTReducePeriod": {
+        "id": "special.Debuff_AmplifyDoTReducePeriod",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
+      },
+      "Debuff_AmplifyDoTAdditionalTick": {
+        "id": "special.Debuff_AmplifyDoTAdditionalTick",
+        "handler": "special.state",
+        "status": "state_only",
+        "strategy": "保存特殊状态及审计",
+        "limitations": "不代表该技能所有后续战斗影响已经实现"
       }
     },
     "costValueTypes": {
@@ -886,6 +1742,83 @@
         "status": "partial",
         "strategy": "使用 TargetProp 的 School 字段规则",
         "limitations": "保持当前条件路径；Size 等缺失外部属性目前会放行，尚不保证人工事实完整验证"
+      },
+      "Special:Buff_FormConversion": {
+        "id": "parameter.Special:Buff_FormConversion",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留条件参数分支以供审计与验证",
+        "limitations": "尚未在自动运行时按条件值自动切换效果"
+      },
+      "Special:Dummy_Neru_Rage": {
+        "id": "parameter.Special:Dummy_Neru_Rage",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留条件参数分支以供审计与验证",
+        "limitations": "尚未在自动运行时按条件值自动切换效果"
+      },
+      "Special:Dummy_Wakamo_Swimsuit_GearPublic_Lv3": {
+        "id": "parameter.Special:Dummy_Wakamo_Swimsuit_GearPublic_Lv3",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留条件参数分支以供审计与验证",
+        "limitations": "尚未在自动运行时按条件值自动切换效果"
+      },
+      "Special:Dummy_CH0067_ExAdditionalDamageCheck": {
+        "id": "parameter.Special:Dummy_CH0067_ExAdditionalDamageCheck",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留条件参数分支以供审计与验证",
+        "limitations": "尚未在自动运行时按条件值自动切换效果"
+      },
+      "Special:Dummy_CH0187_Energy03": {
+        "id": "parameter.Special:Dummy_CH0187_Energy03",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留条件参数分支以供审计与验证",
+        "limitations": "尚未在自动运行时按条件值自动切换效果"
+      },
+      "Special:Dummy_CH0224_Effect_GearPublicZeal": {
+        "id": "parameter.Special:Dummy_CH0224_Effect_GearPublicZeal",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留条件参数分支以供审计与验证",
+        "limitations": "尚未在自动运行时按条件值自动切换效果"
+      },
+      "Special:Dummy_CH0239_Sneak": {
+        "id": "parameter.Special:Dummy_CH0239_Sneak",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留条件参数分支以供审计与验证",
+        "limitations": "尚未在自动运行时按条件值自动切换效果"
+      },
+      "Special:Dummy_CH0280_Battle": {
+        "id": "parameter.Special:Dummy_CH0280_Battle",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留条件参数分支以供审计与验证",
+        "limitations": "尚未在自动运行时按条件值自动切换效果"
+      },
+      "Special:Dummy_CH0309_FragmentAmmo": {
+        "id": "parameter.Special:Dummy_CH0309_FragmentAmmo",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留条件参数分支以供审计与验证",
+        "limitations": "尚未在自动运行时按条件值自动切换效果"
+      },
+      "Special:Dummy_Shimiko_GearPublic_Self": {
+        "id": "parameter.Special:Dummy_Shimiko_GearPublic_Self",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留条件参数分支以供审计与验证",
+        "limitations": "尚未在自动运行时按条件值自动切换效果"
+      },
+      "BuffCount:Special_CH0320_Public": {
+        "id": "parameter.BuffCount:Special_CH0320_Public",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留条件参数分支以供审计与验证",
+        "limitations": "尚未在自动运行时按条件值自动切换效果"
       }
     },
     "conditionOperands": {
@@ -925,6 +1858,20 @@
         "handler": "condition.validate",
         "status": "implemented",
         "strategy": "现有 TargetProp 条件操作 NotEqual"
+      },
+      "Special:NotEqual": {
+        "id": "operand.Special:NotEqual",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留 Special 不等条件分支",
+        "limitations": "尚未在自动运行时按条件值切换效果"
+      },
+      "TargetProp:OneOf": {
+        "id": "operand.TargetProp:OneOf",
+        "handler": "condition.validate",
+        "status": "state_only",
+        "strategy": "保留 TargetProp 集合匹配条件分支",
+        "limitations": "尚未在自动运行时按目标属性集合过滤效果"
       }
     }
   },
@@ -1019,32 +1966,48 @@
   },
   "opening": {
     "epIds": [
+      10016,
+      10017,
+      10048,
+      10055,
+      10059,
+      10066,
+      10072,
+      10088,
+      10096,
+      10099,
+      10100,
+      10105,
+      10106,
+      10111,
+      10112,
+      10113,
+      10115,
+      10118,
+      10121,
+      10122,
+      10125,
+      10126,
+      10134,
+      10138,
+      10140,
+      10142,
+      10146,
+      10148,
+      10149,
+      10152,
+      10154,
+      13011,
+      13013,
+      16009,
+      16020,
       20000,
       20001,
       20002,
-      23000,
-      23001,
-      23002,
-      23003,
-      23004,
-      23005,
-      26000,
-      26001,
-      26002,
-      26003,
-      26004,
-      26005,
       20003,
-      23006,
-      10016,
-      13011,
-      10017,
-      26006,
-      23007,
       20004,
       20005,
       20006,
-      23008,
       20007,
       20008,
       20009,
@@ -1055,89 +2018,81 @@
       20014,
       20015,
       20016,
-      16009,
       20017,
-      26007,
-      26008,
-      10048,
       20018,
       20019,
       20020,
-      10055,
       20021,
       20022,
-      10059,
       20023,
       20024,
       20025,
-      10066,
-      26009,
       20026,
-      10072,
-      26010,
       20027,
       20028,
       20029,
-      13013,
       20030,
       20031,
-      26011,
       20032,
       20033,
-      10088,
       20034,
       20035,
       20036,
-      10096,
       20037,
-      26012,
-      10099,
-      10100,
-      26013,
       20038,
       20039,
-      10105,
-      10106,
       20040,
-      10112,
-      26014,
-      10111,
       20041,
       20042,
-      10113,
       20043,
-      10115,
       20044,
-      10118,
       20045,
       20046,
-      10121,
       20047,
-      26015,
       20048,
-      10122,
-      10125,
-      10126,
       20049,
       20050,
       20051,
       20052,
       20053,
       20054,
-      10134,
       20055,
       20056,
-      10138,
       20057,
-      10140,
-      16020,
       20058,
       20059,
-      10142,
-      10146,
-      10148,
       20060,
-      26016
+      20061,
+      20062,
+      20063,
+      20064,
+      23000,
+      23001,
+      23002,
+      23003,
+      23004,
+      23005,
+      23006,
+      23007,
+      23008,
+      26000,
+      26001,
+      26002,
+      26003,
+      26004,
+      26005,
+      26006,
+      26007,
+      26008,
+      26009,
+      26010,
+      26011,
+      26012,
+      26013,
+      26014,
+      26015,
+      26016,
+      26017
     ],
     "public": {
       "10011": {
@@ -1184,6 +2139,12 @@
           3.66,
           3.78,
           4.26
+        ]
+      },
+      "20001": {
+        "kind": "gear_public",
+        "effectIndices": [
+          2
         ]
       },
       "20027": {
@@ -1320,6 +2281,22 @@
         ]
       },
       "10146": {
+        "effectIndices": [
+          0
+        ]
+      },
+      "10149": {
+        "effectIndices": [
+          0,
+          1
+        ]
+      },
+      "10152": {
+        "effectIndices": [
+          1
+        ]
+      },
+      "10154": {
         "effectIndices": [
           0
         ]
@@ -1835,6 +2812,26 @@
       "kind": "interval",
       "seconds": 35
     },
+    "10149": {
+      "kind": "attack_count",
+      "count": 10
+    },
+    "10150": {
+      "kind": "interval",
+      "seconds": 35
+    },
+    "10152": {
+      "kind": "interval",
+      "seconds": 40
+    },
+    "10153": {
+      "kind": "interval",
+      "seconds": 32
+    },
+    "10155": {
+      "kind": "interval",
+      "seconds": 30
+    },
     "13000": {
       "kind": "interval",
       "seconds": 40
@@ -2151,6 +3148,22 @@
       "kind": "interval",
       "seconds": 30
     },
+    "20061": {
+      "kind": "interval",
+      "seconds": 35
+    },
+    "20062": {
+      "kind": "interval",
+      "seconds": 40
+    },
+    "20063": {
+      "kind": "interval",
+      "seconds": 30
+    },
+    "20064": {
+      "kind": "interval",
+      "seconds": 40
+    },
     "23000": {
       "kind": "interval",
       "seconds": 25
@@ -2254,6 +3267,10 @@
     "26016": {
       "kind": "interval",
       "seconds": 35
+    },
+    "26017": {
+      "kind": "interval",
+      "seconds": 60
     }
   },
   "band": {
@@ -2347,277 +3364,5552 @@
     }
   },
   "skills": {
-    "10000": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10001": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10002": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10003": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10004": {"E":["manual.ex"],"P":["manual.public"],"G":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10005": {"E":["manual.ex"],"P":["manual.public"],"G":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10006": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10007": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10008": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10009": {"E":["manual.ex"],"P":["manual.public"],"G":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10010": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10011": {"E":["manual.ex"],"P":["manual.public","opening.rule"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10012": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10013": {"E":["manual.ex"],"P":["manual.public"],"G":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10014": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10015": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval","opening.rule"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10016": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10017": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10018": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10019": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10020": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10021": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10022": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10023": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10024": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10025": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10026": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10027": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10028": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10029": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10030": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10031": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10032": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10033": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10034": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10035": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10036": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10037": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10038": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10039": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"G":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10040": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10041": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10042": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10043": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10044": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10045": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","linked.self_ex"]},
-    "10046": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10047": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10048": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10049": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10050": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10051": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10052": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10053": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10054": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10055": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10056": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10057": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10058": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10059": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10060": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10061": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10062": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10063": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10064": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10065": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10066": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"G":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10067": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10068": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10069": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10070": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10071": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10072": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10073": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10074": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10075": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10076": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10077": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10078": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10079": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10080": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10081": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10082": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10083": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10084": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10085": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10086": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"E.ExtraSkills[1]":["manual.extra_ex"],"E.ExtraSkills[2]":["manual.extra_ex"],"P":["manual.public","opening.rule"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10087": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10088": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10089": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10090": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"G":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10091": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10092": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10093": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10094": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10095": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10096": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10097": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10098": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10099": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10100": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10101": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10102": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10103": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10104": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10105": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10106": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10107": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10108": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10109": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10110": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10111": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10112": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10113": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10114": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10115": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10116": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10117": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10118": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10119": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10120": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10121": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10122": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"E.ExtraSkills[1]":["manual.extra_ex"],"E.ExtraSkills[2]":["manual.extra_ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10123": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10124": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10125": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10126": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10127": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10128": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10129": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10130": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10131": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10132": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10133": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10134": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"E.ExtraSkills[1]":["manual.extra_ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10135": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10136": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10137": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10138": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10139": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10140": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10141": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10142": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10143": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10144": {"E":["manual.ex"],"P":["manual.public","opening.rule"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10145": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10146": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "10147": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "10148": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "13000": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13001": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13002": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13003": {"E":["manual.ex"],"P":["manual.public"],"G":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13004": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13005": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13006": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13007": {"E":["manual.ex"],"P":["manual.public"],"G":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13008": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13009": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13010": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13011": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "13012": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "13013": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "13014": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16000": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16001": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16002": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16003": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16004": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16005": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16006": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16007": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16008": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16009": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "16010": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16011": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16012": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16013": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16014": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16015": {"E":["manual.ex"],"P":["manual.public","ns.attack_count"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16016": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16017": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16018": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"E.ExtraSkills[1]":["manual.extra_ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16019": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive"]},
-    "16020": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20000": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20001": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20002": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20003": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20004": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20005": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20006": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20007": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20008": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20009": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20010": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20011": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20012": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20013": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20014": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20015": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20016": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20017": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20018": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20019": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20020": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20021": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20022": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20023": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20024": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20025": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20026": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20027": {"E":["manual.ex"],"P":["manual.public","opening.rule"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20028": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20029": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20030": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20031": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20032": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20033": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20034": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20035": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20036": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20037": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20038": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20039": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20040": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20041": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20042": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20043": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20044": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20045": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20046": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20047": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20048": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20049": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20050": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20051": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20052": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20053": {"E":["manual.ex"],"P":["manual.public","opening.rule"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20054": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20055": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20056": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20057": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20058": {"E":["manual.ex"],"P":["manual.public"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20059": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "20060": {"E":["manual.ex"],"E.ExtraSkills[0]":["manual.extra_ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "23000": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "23001": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "23002": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "23003": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "23004": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "23005": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "23006": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "23007": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "23008": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26000": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26001": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26002": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26003": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26004": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26005": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"G":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26006": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26007": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26008": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26009": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26010": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26011": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26012": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26013": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26014": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26015": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]},
-    "26016": {"E":["manual.ex"],"P":["manual.public","ns.interval"],"PS":["opening.passive"],"WP":["opening.passive"],"EP":["manual.extra_passive","opening.rule"]}
+    "10000": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10001": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10002": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10003": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10004": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "G": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10005": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "G": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10006": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10007": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10008": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10009": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "G": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10010": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10011": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "opening.rule"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10012": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10013": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "G": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10014": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10015": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval",
+        "opening.rule"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10016": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10017": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10018": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10019": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10020": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10021": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10022": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10023": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10024": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10025": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10026": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10027": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10028": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10029": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10030": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10031": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10032": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10033": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10034": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10035": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10036": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10037": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10038": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10039": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "G": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10040": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10041": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10042": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10043": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10044": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10045": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "linked.self_ex"
+      ]
+    },
+    "10046": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10047": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10048": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10049": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10050": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10051": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10052": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10053": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10054": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10055": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10056": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10057": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10058": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10059": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10060": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10061": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10062": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10063": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10064": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10065": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10066": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "G": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10067": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10068": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10069": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10070": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10071": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10072": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10073": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10074": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10075": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10076": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10077": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10078": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10079": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10080": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10081": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10082": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10083": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10084": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10085": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10086": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "E.ExtraSkills[1]": [
+        "manual.extra_ex"
+      ],
+      "E.ExtraSkills[2]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "opening.rule"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10087": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10088": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10089": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10090": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "G": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10091": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10092": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10093": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10094": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10095": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10096": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10097": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10098": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10099": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10100": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10101": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10102": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10103": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10104": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10105": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10106": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10107": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10108": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10109": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10110": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10111": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10112": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10113": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10114": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10115": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10116": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10117": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10118": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10119": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10120": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10121": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10122": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "E.ExtraSkills[1]": [
+        "manual.extra_ex"
+      ],
+      "E.ExtraSkills[2]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10123": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10124": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10125": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ]
+    },
+    "10126": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10127": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10128": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10129": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10130": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10131": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10132": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10133": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10134": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "E.ExtraSkills[1]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10135": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10136": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10137": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10138": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10139": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10140": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10141": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10142": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10143": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10144": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "opening.rule"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10145": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10146": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10147": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10148": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10149": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10150": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10151": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10152": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10153": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "10154": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "10155": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13000": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13001": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13002": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13003": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "G": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13004": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13005": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13006": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13007": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "G": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13008": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13009": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13010": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13011": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "13012": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "13013": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "13014": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16000": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16001": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16002": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16003": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16004": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16005": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16006": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16007": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16008": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16009": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "16010": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16011": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16012": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16013": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16014": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16015": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.attack_count"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16016": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16017": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16018": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "E.ExtraSkills[1]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16019": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive"
+      ]
+    },
+    "16020": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20000": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20001": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval",
+        "opening.rule"
+      ]
+    },
+    "20002": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20003": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20004": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20005": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20006": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20007": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20008": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20009": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20010": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20011": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20012": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20013": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20014": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20015": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20016": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20017": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20018": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20019": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20020": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20021": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20022": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20023": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20024": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20025": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20026": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20027": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "opening.rule"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20028": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20029": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20030": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20031": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20032": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20033": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20034": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20035": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20036": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20037": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20038": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20039": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20040": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20041": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20042": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20043": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20044": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20045": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20046": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20047": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20048": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20049": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20050": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20051": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20052": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20053": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "opening.rule"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20054": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20055": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20056": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20057": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20058": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20059": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20060": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20061": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20062": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20063": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "E.ExtraSkills[1]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "20064": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "23000": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "23001": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "23002": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "23003": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "23004": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "23005": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "23006": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "23007": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "23008": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26000": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26001": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26002": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26003": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26004": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ]
+    },
+    "26005": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "G": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26006": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26007": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26008": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26009": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26010": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26011": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26012": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26013": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26014": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26015": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26016": {
+      "E": [
+        "manual.ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    },
+    "26017": {
+      "E": [
+        "manual.ex"
+      ],
+      "E.ExtraSkills[0]": [
+        "manual.extra_ex"
+      ],
+      "P": [
+        "manual.public",
+        "ns.interval"
+      ],
+      "PS": [
+        "opening.passive"
+      ],
+      "WP": [
+        "opening.passive"
+      ],
+      "EP": [
+        "manual.extra_passive",
+        "opening.rule"
+      ]
+    }
   }
 }

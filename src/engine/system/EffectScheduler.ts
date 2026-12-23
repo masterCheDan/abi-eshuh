@@ -59,13 +59,14 @@ export class EffectScheduler {
     for (const index of indices) this.audit.push({ frame: pending.frame, issuerId: pending.issuerId,
       targetIds: 'targetIds' in pending ? pending.targetIds : [pending.issuerId], skillRef: pending.skillRef,
       effectIndex: index, effectType: 'effect' in pending ? pending.effect.Type : 'Summon', actionId: pending.actionId,
-      action: 'rejected', detail: '自动动作中断后的待生效效果缺少规则，需要人工确认' })
+      action: 'rejected', detail: '自动动作中断后，未到达生效帧的效果已取消' })
     return false
   }
 
   diagnoseInterruption(pending: PendingEffect | PendingSummon): void {
     const frame = pending.actionId == null ? undefined : this.interrupted.get(pending.actionId)
     if (frame == null || 'isTick' in pending && pending.isTick) return
+    if ('effect' in pending) pending.damageTimingUnverified = true
     const indices = 'effectIndex' in pending ? [pending.effectIndex] : pending.effectIndexes
     for (const index of indices) {
       const key = `${pending.actionId}:${index}`
@@ -74,8 +75,8 @@ export class EffectScheduler {
       this.actionDiagnostics.push({ studentId: pending.issuerId, frame, actionId: pending.actionId,
         code: 'UNVERIFIED_PENDING_INTERRUPT', path: `${pending.issuerId}:${pending.skillRef.kind}.Effects[${index}]`,
         message: this.automaticActions.has(pending.actionId!)
-          ? `自动 NS 已中断；F${pending.frame} 的待生效效果停止自动执行，需要人工确认`
-          : `动作已中断；F${pending.frame} 的待生效效果暂保留。${rules.action.pendingInterruption.limitations}` })
+          ? `自动 NS 已中断；F${pending.frame} 的后续效果已停止执行`
+          : `动作已中断；F${pending.frame} 的待生效效果按手动事件保留` })
     }
   }
 
@@ -114,7 +115,7 @@ export class EffectScheduler {
         this.audit.push({ frame, issuerId: intent.issuerId, targetIds: [], skillRef: skill.ref, effectIndex, effectType: effect.Type, action: 'rejected', detail: 'formation condition not met' })
         continue
       }
-      const targetIds = this.resolveTargets(effect, intent)
+      const targetIds = this.resolveTargets(effect, intent, effectIndex)
       const valueRowByTarget = this.resolveValueRowByTarget(intent.issuerId, skill.ref, effect, targetIds)
       const pendingEffect: PendingEffect = { actionId, frame: frame + (effect.ApplyFrame ?? 0), issuerId: intent.issuerId, skillRef: skill.ref, effectIndex, effect, targetIds, valueRowByTarget, conditionEndFrame: intent.trigger?.conditionEndFrame, skillLevel: skill.level, valueRow }
       this.diagnoseInterruption(pendingEffect)
@@ -242,7 +243,18 @@ export class EffectScheduler {
       active.targetId === targetId && active.effect.Type === 'Special' && active.key === key)
   }
 
-  private resolveTargets(effect: SkillEffect, intent: Intent): EffectTargetId[] {
+  private resolveTargets(effect: SkillEffect, intent: Intent, effectIndex = 0): EffectTargetId[] {
+    if (intent.trigger?.source === 'automatic' && intent.type === 'NS_TRIGGER') {
+      if (intent.issuerId === 20060) {
+        const role = effect.Type === 'Regen' ? 'Supporter'
+          : effect.Stat === 'DefensePower_Coefficient' ? 'Tanker'
+          : effect.Stat === 'HealPower_Coefficient' ? 'Healer' : 'DamageDealer'
+        return intent.targetIds.filter(id => this.students.get(id)?.TacticRole === role)
+      }
+      if (intent.issuerId === 10016 && intent.skillRef?.kind === 'gear_public' && effectIndex > 0) {
+        return this.formation.slots.filter((id): id is number => id === 13011 || id === 10094)
+      }
+    }
     const selected = new Set<EffectTargetId>(); const selectors = rules.targeting.normalizedTargets(effect)
     if (!selectors.length) {
       intent.targetIds.forEach(id => selected.add(id))

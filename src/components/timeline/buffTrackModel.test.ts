@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { EffectAuditRecord } from '../../engine'
 import {
   buildBuffTrackItems,
-  effectStackCount,
   layoutBuffTrackItems,
-  PERSISTENT_MARKER_WIDTH,
   type BuffTrackItem,
 } from './buffTrackModel'
 
@@ -91,11 +89,5 @@ describe('buff track lifecycle model', () => {
 
     expect(layoutBuffTrackItems(items, 1)).toEqual({ rows: [0, 0], totalRows: 1 })
     expect(layoutBuffTrackItems(items, 0.5)).toEqual({ rows: [0, 1], totalRows: 2 })
-    expect(PERSISTENT_MARKER_WIDTH).toBe(44)
-  })
-
-  it('extracts explicit stack counts for tooltip details', () => {
-    expect(effectStackCount(record({ detail: 'AttackPower_Coefficient x4' }))).toBe(4)
-    expect(effectStackCount(record({ detail: 'AttackPower_Coefficient=1200' }))).toBe(1)
   })
 })

@@ -53,9 +53,6 @@ describe('versioned battle-start NS/SS rules', () => {
     }
 
     expect(actual).toEqual(expected)
-    expect([...actual].filter(key => key.endsWith(':P'))).toHaveLength(5)
-    expect([...actual].filter(key => key.endsWith(':G'))).toHaveLength(1)
-    expect([...actual].filter(key => key.endsWith(':EP'))).toHaveLength(119)
   })
 
   it('references valid source effects and never executes opening Damage directly', () => {

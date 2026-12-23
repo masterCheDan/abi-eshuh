@@ -4,6 +4,7 @@ import { setMode } from '../../stores/squadTimeline'
 import { SquadSlotComponent } from './SquadSlot'
 import type { SquadMode } from '../../types/squad'
 import { useI18n } from '../../i18n'
+import { IconChevron } from '../common/Icons'
 
 export function SquadPanel() {
   const { t } = useI18n()
@@ -19,18 +20,20 @@ export function SquadPanel() {
       <div className="flex items-center justify-between mb-3">
         <div className="flex items-center gap-2">
           <button
+            type="button"
             onClick={() => setCollapsed((c) => !c)}
-            className="text-[10px] w-4 h-4 flex items-center justify-center rounded hover:bg-white/10"
-            style={{ color: 'var(--text-muted)' }}
+            className="w-5 h-5 flex items-center justify-center rounded transition-colors"
+            style={{ color: 'var(--text-muted)', background: 'var(--bg-control)' }}
           >
-            {collapsed ? '▶' : '▼'}
+            <IconChevron expanded={!collapsed} size={12} />
           </button>
           <h2 className="ba-eyebrow">{t.squad.title}</h2>
         </div>
         <select
           value={mode}
           onChange={(e) => setMode(e.target.value as SquadMode)}
-          className="ba-cut-btn bg-gray-700 text-xs text-gray-300 px-2 py-1 border border-gray-600"
+          className="ba-cut-btn text-xs px-2 py-1 border"
+          style={{ background: 'var(--bg-control)', color: 'var(--text-primary)', borderColor: 'var(--border)' }}
         >
           <option value="normal">{t.squad.normal}</option>
           <option value="total_assault">{t.squad.total_assault}</option>

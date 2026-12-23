@@ -51,7 +51,7 @@ export function BossTrack({
   }
 
   const bgColor = armorType ? (ARMOR_COLORS[armorType] ?? 'rgba(107,114,128,0.06)') : 'rgba(107,114,128,0.06)'
-  const armorLabel = armorType ? (ARMOR_LABELS[armorType] ?? armorType) : ''
+  const armorLabel = armorType ? (t.armor[armorType as keyof typeof t.armor] ?? ARMOR_LABELS[armorType] ?? armorType) : ''
 
   return (
     <div className="flex border-b" style={{ height: TRACK_HEIGHT, borderColor: 'var(--border)' }}>

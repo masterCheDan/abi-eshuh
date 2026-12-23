@@ -20,7 +20,7 @@ import { DYNAMIC_DAMAGE_RULES, LAYER_CAPS, LAYER_DECAYS, LAYER_GRANTS } from './
 import { VALUE_ROW_RULES, valueRowRule } from './valueRowRules'
 import { NS_TRIGGER_RULES, nsTriggerRule } from './nsTriggerRules'
 import { inspectStudentActionData } from './actionRules'
-import { nsSchedulingEligibility, validateNsSchedulingConfig } from './nsSchedulingRules'
+import { nsSchedulingEligibility, validateNsSchedulingConfig, resolveNsEffects } from './nsSchedulingRules'
 
 export type {
   ExCardFeature,
@@ -48,6 +48,7 @@ export const rules = {
     version: catalog.nsScheduling.version,
     policies: catalog.nsScheduling.policies,
     eligibility: nsSchedulingEligibility,
+    resolveEffects: resolveNsEffects,
     validateConfig: validateNsSchedulingConfig,
   },
   action: {

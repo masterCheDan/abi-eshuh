@@ -30,19 +30,19 @@ export function ImportDialog({ onClose }: ImportDialogProps) {
     setError('')
 
     if (!students) {
-      setError('学生数据尚未加载')
+      setError('基础数据加载中，请稍后重试')
       return
     }
 
     const result = decodeShareCode(codeText.trim())
     if (!result) {
-      setError('无法解析该分享码，请检查是否完整复制')
+      setError('分享码解析失败：格式无效或内容不完整')
       return
     }
 
     const prepared = importPlanIntoStores(result, new Map(Object.values(students).map(student => [student.Id, student])))
     if ('error' in prepared) { setError(prepared.error); return }
-    if (prepared.plan.warnings.length) setNotice('导入成功。' + prepared.plan.warnings.join(' '))
+    if (prepared.plan.warnings.length) setNotice('方案已导入。' + prepared.plan.warnings.join(' '))
     else onClose()
   }
 

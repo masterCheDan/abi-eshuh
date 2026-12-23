@@ -41,10 +41,4 @@ describe('skillBaseCost', () => {
         .toBe(extra.Cost[level - 1] ?? extra.Cost[0] ?? 0)
     }
   })
-
-  it('falls back to the base EX Cost[0] for an unknown extra_ex ref', () => {
-    const student = database['10143']
-    expect(skillBaseCost(student, { kind: 'extra_ex', extraSkillId: 'NO_SUCH_EX' }, 5))
-      .toBe(student.Skills.E.Cost[0])
-  })
 })

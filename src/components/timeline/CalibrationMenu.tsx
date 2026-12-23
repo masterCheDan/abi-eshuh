@@ -53,7 +53,7 @@ export function CalibrationMenu({ x, y, currentOffset, onApply, onClose }: Calib
         }}
       >
         <div className="text-[10px] mb-2" style={{ color: 'var(--text-secondary)' }}>
-          人工校准偏移（帧）
+          施放帧偏移校准（帧）
         </div>
         <div className="flex items-center gap-1.5">
           <input

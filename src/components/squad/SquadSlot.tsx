@@ -33,7 +33,7 @@ export function SquadSlotComponent({ slotIndex }: SquadSlotProps) {
         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setShowDialog(true) }}
         className="relative rounded p-2 border group cursor-pointer hover:brightness-110 transition-all"
         style={{ background: 'var(--bg-surface-alt)', borderColor: 'var(--border)' }}
-        title="点击更换学生"
+        title="点击更换编队成员"
       >
         <div className="flex items-center gap-2">
           <StudentAvatar student={slot.student} size={28} />
@@ -45,7 +45,7 @@ export function SquadSlotComponent({ slotIndex }: SquadSlotProps) {
             <div className="flex items-center gap-1.5 text-[9px] leading-none mt-1">
               <span style={{ color: '#fbbf24' }}>{'★'.repeat(slot.starLevel)}</span>
               {slot.uniqueWeaponLevel > 0 && (
-                <span style={{ color: '#38bdf8' }}>专武{slot.uniqueWeaponLevel}</span>
+                <span style={{ color: '#38bdf8' }}>专武★{slot.uniqueWeaponLevel}</span>
               )}
             </div>
           </div>

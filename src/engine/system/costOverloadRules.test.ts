@@ -231,36 +231,28 @@ describe('swimsuit Nagisa CostOverload', () => {
     }))
   })
 
-  it('rejects a SPECIAL target because CostOverload can only select a STRIKER', () => {
+  it('rejects SPECIAL or multiple selected targets atomically', () => {
     const support = unit(2)
     support.SquadType = 'Support'
-    const selected = [unit(1), unit(3), unit(4), unit(5), support, nagisa()]
-    const result = simulate(selected, [
+    const withSupport = simulate([unit(1), unit(3), unit(4), unit(5), support, nagisa()], [
       ex('invalid-target', 220, 20048, [2]),
     ], undefined, 225)
-
-    expect(result.errors).toContainEqual(expect.objectContaining({
+    expect(withSupport.errors).toContainEqual(expect.objectContaining({
       frame: 220,
       issuerId: 20048,
       type: 'INVALID_TARGET',
-      message: 'CostOverload target must be a STRIKER',
     }))
-    expect(result.actionLogs).toHaveLength(0)
-  })
+    expect(withSupport.actionLogs).toHaveLength(0)
 
-  it('rejects multiple selected targets atomically', () => {
-    const selected = [unit(1), unit(2), unit(3), unit(4), unit(5), nagisa()]
-    const result = simulate(selected, [
+    const multiTarget = simulate([unit(1), unit(2), unit(3), unit(4), unit(5), nagisa()], [
       ex('multiple-targets', 220, 20048, [1, 2]),
     ], undefined, 225)
-
-    expect(result.errors).toContainEqual(expect.objectContaining({
+    expect(multiTarget.errors).toContainEqual(expect.objectContaining({
       frame: 220,
       issuerId: 20048,
       type: 'INVALID_TARGET',
-      message: 'CostOverload requires exactly one target',
     }))
-    expect(result.actionLogs).toHaveLength(0)
+    expect(multiTarget.actionLogs).toHaveLength(0)
   })
 })
 

@@ -45,6 +45,12 @@ import { CostSystem } from '../state/CostSystem'
 import type { BattleState } from '../state/BattleState'
 import { ActionSystem } from '../system/ActionSystem'
 import { NsScheduler } from '../system/NsScheduler'
+import { SsScheduler } from '../system/SsScheduler'
+import { isDamageConfig } from '../../domain/damage'
+
+// Unconditional reloads only. The passive charge counter handles 10102.
+const instantReloadEx = new Set([10013, 10044, 10049, 10093, 10094, 10099, 10130, 10136, 10140, 10150, 13008, 16004, 16020])
+const instantReloadNs = new Set([10004, 10063, 10070, 10099, 10134, 10154, 13003])
 
 /** 纯输入：引擎不关心输入来源（UI 拖拽 / 自动搜索 / 导入 / 测试）。 */
 export interface SimulationInput {
@@ -66,6 +72,7 @@ export class SimulationEngine {
 
   /** 加载战斗环境 */
   loadBattle(env: BattleEnv, formation: Formation, students: Map<number, Student>): void {
+    if (env.damage !== undefined && !isDamageConfig(env.damage)) throw new Error('INVALID_DAMAGE_CONFIG')
     this.env = env
     this.formation = formation
     this.students = students
@@ -105,8 +112,7 @@ export class SimulationEngine {
       actions.diagnostics.push(...inspection.diagnostics.map(d => ({ studentId: student.Id, code: d.code, path: d.path, message: d.message })))
     }
     let initialCostUnits = 0
-    // Only versioned battle-start clauses are automatic. Later clauses in the
-    // same NS/SS remain manual facts and are excluded by effectIndices.
+    // Opening clauses run once. Later clauses are dispatched separately.
     for (const runtime of runtimes.values()) {
       const student = this.students.get(runtime.studentId)
       if (!student) continue
@@ -167,26 +173,26 @@ export class SimulationEngine {
       const slot = this.resolveSlot(original.issuerId)
       const student = this.students.get(original.issuerId)
       let failure = 'error' in evidence ? evidence.error : null
-      if (!Number.isInteger(original.frame) || original.frame < 0 || original.frame > maxFrame) failure = '触发帧必须是模拟范围内的非负整数'
+      if (!Number.isInteger(original.frame) || original.frame < 0 || original.frame > maxFrame) failure = '施放帧必须为模拟时长范围内的非负整数'
       const ref = student ? this.intentSkillRef(original, student, this.formation.gearLevels?.[slot] ?? 1) : undefined
       const resolved = student && ref ? resolveSkill(student, ref, this.getSkillLevels(slot)) : null
       if (!failure && !('error' in evidence) && resolved && student && ref) {
         if (evidence.trigger.source === 'automatic') {
-          failure = original.type !== 'NS_TRIGGER' ? '外部自动事件只允许已登记的周期 NS' : automaticNsError(student, ref, resolved.effects, this.formation.gearLevels?.[slot] ?? 1, original.frame)
+          failure = original.type !== 'NS_TRIGGER' ? '自动触发事件仅支持已登记的周期型 NS' : automaticNsError(student, ref, resolved.effects, this.formation.gearLevels?.[slot] ?? 1, original.frame)
           const key = `${original.issuerId}:${ref.kind}:${original.frame}`
-          if (!failure && automaticKeys.has(key)) failure = '同一技能同一周期的自动事件重复'
+          if (!failure && automaticKeys.has(key)) failure = '同一技能在同一周期内存在重复的自动触发事件'
           if (!failure) automaticKeys.add(key)
         } else {
           if (ref.kind === 'passive' || ref.kind === 'weapon_passive' || ref.kind === 'extra_passive' && rules.skill.selfExBuffEpIds.has(student.Id)) {
-            failure = '开局被动及关联 EX 效果由引擎内部生成，不能作为外部事件重复注入'
+            failure = '开场被动与 EX 联动被动由系统自动结算，不可手动添加'
           } else {
             const missing = requiredTriggerReasons(resolved.effects, student.Id, ref).filter(reason => !evidence.trigger.reasons?.includes(reason))
-            if (missing.length) failure = `需要用户确认触发事实：${missing.join(', ')}`
+            if (missing.length) failure = `缺少触发前提确认：${missing.join(', ')}`
           }
         }
       }
       if (failure || 'error' in evidence) {
-        errors.push({ frame: original.frame, issuerId: original.issuerId, type: 'INVALID_TRIGGER', message: failure ?? '触发事实非法' })
+        errors.push({ frame: original.frame, issuerId: original.issuerId, type: 'INVALID_TRIGGER', message: failure ?? '触发参数无效' })
         continue
       }
       const intent = { ...original, ...evidence }
@@ -205,6 +211,12 @@ export class SimulationEngine {
     const maxCost = formationMaxCost(this.formation, this.students)
     const cost = new CostSystem(maxCost, initialCostUnits * COST_SCALE)
     const debt: { current: { studentId: number; skillRef: SkillRef } | null } = { current: null }
+    effects.setEnhancedBullet(!acceptedIntents.some(i => i.issuerId === 10075
+      && (i.type === 'SS_TRIGGER' || i.skillRef?.kind === 'extra_passive')))
+    const ssScheduler = new SsScheduler(this.formation, this.students, acceptedIntents, effects, runtimes, this.env)
+    if ([...runtimes.keys()].some(slot => nsScheduler.wantsAttack(slot) || ssScheduler.tracksAttacks(slot))) {
+      effects.enableAttackTracking(this.students, this.formation, this.env)
+    }
     const state: BattleState = {
       frame: 0,
       formation: this.formation,
@@ -214,6 +226,7 @@ export class SimulationEngine {
       cost,
       actions,
       nsScheduler,
+      ssScheduler,
     }
 
     for (let frame = 0; frame <= maxFrame; frame++) {
@@ -233,6 +246,7 @@ export class SimulationEngine {
       errors,
       effectAudit: [...state.effects.audit, ...state.cards.audit].sort((left, right) => left.frame - right.frame),
       effectLedger: state.effects.ledger,
+      ...(state.effects.normalAttackLedger ? { normalAttackLedger: state.effects.normalAttackLedger } : {}),
       window: state.cards.snapshot(),
       finalRuntimes: runtimes,
       finalSummons: state.effects.snapshotSummons(),
@@ -249,11 +263,20 @@ export class SimulationEngine {
     debt: { current: { studentId: number; skillRef: SkillRef } | null },
   ): void {
     state.frame = frame
+    // Complete the preceding attack before this frame's controls or casts.
+    // The damage option never changes which actions are counted.
+    state.effects.completeNormalAttacks(frame, shot => {
+      if (state.nsScheduler.wantsAttack(shot.slot) || state.ssScheduler.tracksAttacks(shot.slot)) {
+        state.actions.completeAttack(shot, frame)
+      }
+    })
     state.actions.advance(frame)
     state.cards.advance(frame)
     state.effects.advance(frame, state.runtimes)
     state.cards.syncRuntime(frame, state.runtimes)
     state.actions.syncControl(frame)
+    state.ssScheduler.observeActions(state.actions.events, state.actions.records, frame)
+    state.ssScheduler.tick(frame)
     const costBeforeRegen = state.cost.availableCost
     state.cost.advance(baseRegen + state.effects.getRegenDelta(baseRegen))
     if (costBeforeRegen < 0 && state.cost.availableCost >= 0 && debt.current) {
@@ -263,18 +286,30 @@ export class SimulationEngine {
 
     const frameIntents = [...(byFrame.get(frame) ?? [])].sort((a, b) => a.priority - b.priority)
     this.resolveIntents(state, frameIntents, errors, debt)
-    state.nsScheduler.observeActions(state.actions.events)
+    state.nsScheduler.observeActions(state.actions.events, state.actions.records, state.effects.audit)
     for (const [slotIndex, runtime] of state.runtimes) {
-      const intent = state.nsScheduler.ready(slotIndex, frame, runtime)
+      const hammock = runtime.studentId === 20047 ? state.effects.activeSummonId(runtime.studentId, 40011) : undefined
+      const intent = state.nsScheduler.ready(slotIndex, frame, runtime, hammock)
       if (!intent) continue
       const actionIndex = state.actions.records.length
       const errorIndex = errors.length
-      this.resolveIntents(state, [intent], errors, debt)
+      this.resolveIntents(state, [intent], errors, debt, true)
       const action = state.actions.records[actionIndex]
-      if (action) state.effects.markAutomaticAction(action.recordId)
+      if (action) {
+        state.effects.markAutomaticAction(action.recordId)
+        const change = state.nsScheduler.ammoChange(slotIndex)
+        if (change !== undefined && !instantReloadNs.has(runtime.studentId)) state.effects.changeAmmo(runtime, change)
+      }
       state.nsScheduler.settle(slotIndex, frame, action, errors[errorIndex]?.message)
-      state.nsScheduler.observeActions(state.actions.events)
+      state.nsScheduler.observeActions(state.actions.events, state.actions.records, state.effects.audit)
     }
+    state.effects.advanceNormalAttacks(
+      frame,
+      state.runtimes,
+      (slot, duration) => state.ssScheduler.onReload(slot, frame, duration),
+      hit => state.ssScheduler.onNormalAttackHit(hit, frame),
+    )
+    state.ssScheduler.observeEffects(frame)
   }
 
   /** Manual and generated intents share the same atomic execution path. */
@@ -283,6 +318,7 @@ export class SimulationEngine {
     frameIntents: readonly Intent[],
     errors: SimulationError[],
     debt: { current: { studentId: number; skillRef: SkillRef } | null },
+    generatedNs = false,
   ): void {
     const frame = state.frame
     for (const intent of frameIntents) {
@@ -354,6 +390,14 @@ export class SimulationEngine {
           })
         }
       }
+      if (generatedNs) {
+        const active = student.Id === 20060 && state.cards.markerActive(executionSlot)
+        skill.effects = state.nsScheduler.onCast(executionSlot, state.runtimes, skill.effects, state.effects.enemyDebuffCount(), active)
+      }
+      if (ref.kind === 'ex' && (student.Id === 10130 || student.Id === 10136 || student.Id === 16020)) {
+        skill.effects = skill.effects.map(effect => effect.Key === 'Buff_FormConversion'
+          ? { ...effect, Duration: student.Id === 10130 ? 10000 : student.Id === 10136 ? 30000 : 35000 } : effect)
+      }
       const effectError = state.effects.validate(
         executionIntent,
         skill,
@@ -368,6 +412,17 @@ export class SimulationEngine {
       if (runtime.controlledUntil > frame) {
         errors.push({ frame, issuerId: intent.issuerId, message: 'caster is controlled', type: 'COOLDOWN' })
         continue
+      }
+      // Narrow AllyMain/AllySupport selectors to the explicit target(s) when the generated NS
+      // either inherits a single EX target or uses user-selected automatic NS targets.
+      if (generatedNs && (rules.nsScheduling.eligibility(student, this.formation.gearLevels?.[executionSlot] ?? 1).inheritExTarget
+        || state.nsScheduler.usesCustomTargets(executionSlot))) {
+        skill.effects = skill.effects.map(effect => {
+          const t = effect.Target
+          if (t === 'AllyMain' || t === 'AllySupport') return { ...effect, Target: 'Ally' }
+          if (Array.isArray(t)) return { ...effect, Target: t.map(v => v === 'AllyMain' || v === 'AllySupport' ? 'Ally' : v) }
+          return effect
+        })
       }
       if (!Number.isInteger(skill.duration) || skill.duration < 0) {
         errors.push({ frame, issuerId: intent.issuerId, message: 'skill action duration must be a non-negative integer', type: 'INVALID_CONDITION' })
@@ -387,6 +442,14 @@ export class SimulationEngine {
         continue
       }
       const actionId = state.actions.startSkill(executionIntent, intent.issuerId, runtime, skill, frame)
+      if ((ref.kind === 'ex' && !cardPlan?.copied && instantReloadEx.has(student.Id))
+        || (skill.action === 'NS' && instantReloadNs.has(student.Id))) {
+        state.effects.changeAmmo(runtime, 'refill')
+        state.ssScheduler.onReload(executionSlot, frame, 0)
+      }
+      if (skill.action === 'NS' && student.Id === 10136) state.effects.endForm(student.Id, frame, state.runtimes)
+      // Passive effects triggered at cast start must precede immediate damage.
+      state.ssScheduler.observeActions(state.actions.events, state.actions.records, frame)
       if (isEx) {
         state.cost.pay(cost)
         if (state.cost.availableCost < 0) {
@@ -394,6 +457,7 @@ export class SimulationEngine {
           state.effects.recordCostDebt(student.Id, ref, frame, state.cost.availableCost / COST_SCALE)
         }
         state.effects.consumeCostModifiers(student.Id, frame)
+        state.ssScheduler.onCostPaid(student.Id, cost / COST_SCALE, frame)
         if (cardPlan) {
           const cardResult = state.cards.commitPlay(cardPlan, intent, frame)
           // 贝壳只由好友本人成功施放 EX 累加；莉音复制施放不算好友本人施放。
@@ -421,6 +485,7 @@ export class SimulationEngine {
       }
       state.effects.schedule(executionIntent, skill, frame, state.runtimes, actionId)
       state.actions.advance(frame)
+      state.ssScheduler.observeActions(state.actions.events, state.actions.records, frame)
     }
   }
 

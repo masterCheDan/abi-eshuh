@@ -6,6 +6,7 @@ import { exportNaturalLanguage, exportCostBased } from '../../utils/planExport'
 import { exportPlanSnapshot } from '../../utils/planTransfer'
 import { currentPlanSnapshot } from '../../stores/currentPlan'
 import { useBossStore } from '../../stores/useBossStore'
+import { IconCheck } from '../common/Icons'
 
 interface ExportDialogProps {
   onClose: () => void
@@ -17,12 +18,13 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
   const { t } = useI18n()
   const lanes = useTimelineStore((s) => s.lanes)
   const squadSlots = useSquadStore((s) => s.config.slots)
-  useSquadStore(s => s.deckOrder)
-  useBossStore(s => s)
-  useTimelineStore(s => s.frameLimit)
-  useTimelineStore(s => s.suggestions)
+  useSquadStore((s) => s.deckOrder)
+  useBossStore((s) => s)
+  useTimelineStore((s) => s.frameLimit)
+  useTimelineStore((s) => s.suggestions)
   const overlayRef = useRef<HTMLDivElement>(null)
   const [mode, setMode] = useState<ExportMode>('natural')
+  const [copied, setCopied] = useState(false)
 
   const handleOverlayClick = (e: React.MouseEvent) => {
     if (e.target === overlayRef.current) onClose()
@@ -41,12 +43,17 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
       if (mode === 'natural') return { text: exportNaturalLanguage(lanes) }
       if (mode === 'natural_cost') return { text: exportCostBased(lanes, 'normal', squadSlots) }
       return { text: exportPlanSnapshot(currentPlanSnapshot()).code }
-    } catch (error) { return { text: '', error: error instanceof Error ? error.message : '无法导出' } }
+    } catch (error) {
+      return { text: '', error: error instanceof Error ? error.message : '导出失败' }
+    }
   })()
   const text = output.text
 
   const handleCopy = () => {
-    if (text) navigator.clipboard.writeText(text)
+    if (!text) return
+    navigator.clipboard.writeText(text)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
   }
 
   const handleDownload = () => {
@@ -66,29 +73,44 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
       onClick={handleOverlayClick}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
     >
-      <div className="rounded-xl border shadow-2xl w-[520px] max-h-[80vh] flex flex-col" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}>
-        {mode === 'share' && <p className="p-3 text-xs" style={{ color: 'var(--text-secondary)' }}>分享码 v5 会保存技能等级、模拟时长和自动 NS 设置；旧客户端无法保证重放一致。</p>}
-        {output.error && <p role="alert" className="p-3 text-xs text-red-400">{output.error}</p>}
-        {/* 标题栏 */}
+      <div
+        className="rounded-xl border shadow-2xl w-[min(540px,94vw)] max-h-[82vh] flex flex-col"
+        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+      >
         <div className="flex items-center justify-between px-4 py-3 border-b" style={{ borderColor: 'var(--border)' }}>
           <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>{t.timeline.export}</h3>
           <button
+            type="button"
             onClick={onClose}
-            className="w-6 h-6 rounded-full bg-gray-700 hover:bg-gray-600 flex items-center justify-center text-xs text-gray-400"
+            className="w-6 h-6 rounded-md border flex items-center justify-center text-xs transition-colors"
+            style={{ background: 'var(--bg-control)', color: 'var(--text-secondary)', borderColor: 'var(--border)' }}
           >
             ✕
           </button>
         </div>
 
-        {/* 模式选择 + 内容 */}
+        {mode === 'share' && (
+          <p className="px-4 pt-2.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+            包含编队养成、自动 NS 调度与伤害计算参数（旧版客户端导入时将忽略扩展字段）。
+          </p>
+        )}
+        {output.error && (
+          <p role="alert" className="mx-4 mt-2.5 px-3 py-2 rounded-lg text-xs" style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}>
+            {output.error}
+          </p>
+        )}
+
         <div className="flex flex-col flex-1 min-h-0 p-4">
-          <div className="flex items-center gap-2 mb-3 text-xs">
+          <div className="flex items-center gap-2 mb-3 text-xs flex-wrap">
             <span style={{ color: 'var(--text-muted)' }}>{t.timeline.export}:</span>
             <select
               value={mode}
-              onChange={(e) => setMode(e.target.value as ExportMode)}
-              className="rounded px-2 py-1 border"
-              style={{ background: 'var(--bg-surface-alt)', color: 'var(--text-primary)', borderColor: 'var(--border)' }}
+              onChange={(e) => {
+                setMode(e.target.value as ExportMode)
+                setCopied(false)
+              }}
+              className="rounded-md px-2.5 py-1 border"
+              style={{ background: 'var(--bg-control)', color: 'var(--text-primary)', borderColor: 'var(--border)' }}
             >
               <option value="natural">{t.timeline.export_natural}</option>
               <option value="natural_cost">{t.timeline.export_cost}</option>
@@ -96,25 +118,29 @@ export function ExportDialog({ onClose }: ExportDialogProps) {
             </select>
             <div className="flex-1" />
             <button
+              type="button"
               onClick={handleCopy}
               disabled={!text}
-              className="px-3 py-1 rounded border text-xs"
-              style={{ color: 'var(--text-secondary)', borderColor: 'var(--border)' }}
+              className="ba-icon-btn"
+              data-active={copied}
             >
-              {t.timeline.export_copy}
+              {copied && <IconCheck size={12} />}
+              {copied ? t.timeline.export_copied : t.timeline.export_copy}
             </button>
             <button
+              type="button"
               onClick={handleDownload}
               disabled={!text}
-              className="px-3 py-1 rounded border text-xs"
-              style={{ color: 'var(--text-secondary)', borderColor: 'var(--border)' }}
+              className="ba-icon-btn"
             >
               {t.timeline.export_download}
             </button>
           </div>
 
-          <pre className="flex-1 min-h-0 overflow-y-auto rounded p-3 text-xs font-mono leading-relaxed whitespace-pre-wrap break-all"
-            style={{ background: 'var(--bg-app)', color: 'var(--text-primary)' }}>
+          <pre
+            className="flex-1 min-h-0 overflow-y-auto rounded-lg border p-3 text-xs font-mono leading-relaxed whitespace-pre-wrap break-all"
+            style={{ background: 'var(--bg-app)', color: 'var(--text-primary)', borderColor: 'var(--border-light)' }}
+          >
             {text}
           </pre>
         </div>

@@ -60,6 +60,11 @@ export const EX_CARD_RULES: Readonly<Record<number, ExCardRuleSpec>> = {
     features: ['self_redraw_and_transform'],
     extraSkillIds: ['CH0347Ex02'],
   },
+  // 拉娜：卡牌属于拉娜、执行主体为幼犬号；由用户确认搭乘状态。
+  26017: {
+    features: ['external_executor'],
+    extraSkillIds: ['SM032201Ex01'],
+  },
 }
 
 /** Coverage-only marker. It is deliberately not called by the simulation. */

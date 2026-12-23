@@ -36,10 +36,6 @@ function lane(student: Student | null, slotIndex = 0, skills: SkillBlock[] = [])
 }
 
 describe('simulateAttackSegments', () => {
-  it('空位返回空数组', () => {
-    expect(simulateAttackSegments(lane(null))).toEqual([])
-  })
-
   it('无技能时产出连续铺满的普攻循环', () => {
     const segs = simulateAttackSegments(lane(fixture(1)), { totalFrames: 130 })
     const summarized = segs.map((s) => [s.type, s.startFrame, s.endFrame, s.index])

@@ -47,8 +47,8 @@ const STAT_LABELS: Record<string, string> = {
     HealPower_Coefficient: '治愈力',
     CriticalDamageRate_Base: '暴击伤害',
     CriticalDamageRate_Coefficient: '暴击伤害',
-    CriticalPoint_Base: '暴击率',
-    CriticalPoint_Coefficient: '暴击率',
+    CriticalPoint_Base: '暴击值',
+    CriticalPoint_Coefficient: '暴击值',
     AccuracyPoint_Base: '命中值',
     AccuracyPoint_Coefficient: '命中值',
     DodgePoint_Base: '闪避值',
@@ -59,8 +59,8 @@ const STAT_LABELS: Record<string, string> = {
     RegenCost_Base: 'Cost 回复',
     RegenCost_Coefficient: 'Cost 回复',
     CostChange: 'EX Cost',
-    CriticalDamageResist_Base: '暴击抵抗',
-    CriticalChanceResist_Base: '暴击率抵抗',
+    CriticalDamageResist_Base: '暴伤抵抗',
+    CriticalChanceResist_Base: '暴击值抵抗',
 }
 
 function statLabel(stat: string) {
@@ -145,8 +145,8 @@ function EffectTooltip({ effects, startFrame, endFrame }: EffectTooltipProps) {
             <div className="flex items-center gap-2 mb-2">
                 <span className="text-sm font-mono text-gray-300">
                     {persistent
-                        ? `∞ ${formatTimeMs(startFrame)} 生效 · 持续至战斗结束`
-                        : `⏱ ${formatTimeMs(startFrame)} ~ ${formatTimeMs(endFrame)}`}
+                        ? `${formatTimeMs(startFrame)} 生效 · 常驻（持续至战斗结束）`
+                        : `${formatTimeMs(startFrame)} — ${formatTimeMs(endFrame)}`}
                 </span>
             </div>
             <div className="space-y-2">
@@ -248,7 +248,7 @@ export function BuffTrack({ lane, pxPerFrame }: BuffTrackProps) {
                                 <button
                                     type="button"
                                     aria-label={`${formatTimeMs(item.startFrame)} 生效的常驻效果，共 ${effects.length} 项`}
-                                    className="w-full h-full rounded-full border border-white/10 text-[10px] font-mono font-semibold text-gray-100 shadow-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-300"
+                                    className="w-full h-full rounded-full border border-white/10 text-[10px] font-mono font-semibold text-[color:var(--text-primary)] shadow-sm focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-cyan-300"
                                     style={bg}
                                 >
                                     {label}

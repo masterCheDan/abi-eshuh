@@ -3,6 +3,9 @@ import { useTimelineStore } from '../../stores/useTimelineStore'
 import { useSimulationStore, getSimulationSummary } from '../../stores/useSimulationStore'
 import { useBossStore } from '../../stores/useBossStore'
 import { useSquadStore } from '../../stores/useSquadStore'
+import { useDamageStore } from '../../stores/useDamageStore'
+import { useUiStore } from '../../stores/useUiStore'
+import { resolveDamageFrameWindow } from '../../engine/system/damageSummary'
 import { rules } from '../../domain/rules/GameRules'
 import { scheduleNsBlocks } from '../../utils/nsSchedule'
 import { TimelineLane } from './TimelineLane'
@@ -15,6 +18,8 @@ import { BossTrack } from './BossTrack'
 import { SimulationErrorPanel } from './SimulationErrorPanel'
 import { TimelineRuler } from './TimelineRuler'
 import { useI18n, tpl } from '../../i18n'
+import { getStudentHue } from '../../utils/studentColors'
+import { IconClock, IconLayers, IconPan, IconTimelineGrid, IconZoom } from '../common/Icons'
 
 const BASE_PX_PER_FRAME = 2
 const ZOOM_STEP = 0.25
@@ -24,7 +29,7 @@ const MAX_ZOOM = 8
 export function Timeline() {
   const { t } = useI18n()
   const lanes = useTimelineStore((s) => s.lanes)
-  const frameLimit = useTimelineStore(s => s.frameLimit)
+  const frameLimit = useTimelineStore((s) => s.frameLimit)
   const simResult = useSimulationStore((s) => s.result)
   const simComputing = useSimulationStore((s) => s.computing)
   const summary = getSimulationSummary(simResult)
@@ -34,47 +39,66 @@ export function Timeline() {
   const scrollRef = useRef<HTMLDivElement>(null)
   const scrollMode = useTimelineStore((s) => s.scrollMode)
   const toggleScrollMode = useTimelineStore((s) => s.toggleScrollMode)
+  const trackLayers = useUiStore((s) => s.trackLayers)
+  const toggleTrackLayer = useUiStore((s) => s.toggleTrackLayer)
+  const focusStudentSkill = useUiStore((s) => s.focusStudentSkill)
+
   const [zoom, setZoom] = useState(1)
   const [collapsedLanes, setCollapsedLanes] = useState<Set<number>>(new Set())
   const [highlightedFrame, setHighlightedFrame] = useState<number | null>(null)
 
-  /** 跳转到帧 + 高亮对应 EX 块 */
   const handleJumpToFrame = (frame: number) => {
     setHighlightedFrame(frame)
     setTimeout(() => setHighlightedFrame(null), 1500)
   }
 
   const toggleLane = (slotIndex: number) =>
-    setCollapsedLanes(prev => {
+    setCollapsedLanes((prev) => {
       const next = new Set(prev)
       if (prev.has(slotIndex)) next.delete(slotIndex)
       else next.add(slotIndex)
       return next
     })
 
-  // 使用 Boss 时长或默认 3 分钟
+  const activeLanes = lanes.filter((l) => l.student)
+  const allLanesCollapsed = activeLanes.length > 0 && activeLanes.every((l) => collapsedLanes.has(l.slotIndex))
+  const toggleAllLanes = () => {
+    if (allLanesCollapsed) setCollapsedLanes(new Set())
+    else setCollapsedLanes(new Set(lanes.map((l) => l.slotIndex)))
+  }
+
   const bossDurationSec = selectedBoss
     ? (selectedBoss.BattleDuration[selectedDifficulty] ?? 180)
     : 180
   const totalFrames = frameLimit ?? bossDurationSec * 30
+  const damageConfig = useDamageStore((s) => s.config)
+  const damageSlice = damageConfig.enabled && damageConfig.timeWindow?.enabled
+    ? resolveDamageFrameWindow(totalFrames, damageConfig.timeWindow)
+    : null
 
   /** Legacy prequeue never writes an automatic fact. Anything outside the reviewed engine scheduler stays a suggestion. */
   const refreshNsSuggestions = () => {
     const timeline = useTimelineStore.getState()
     const squadSlots = useSquadStore.getState().config.slots
-    const suggestions = timeline.lanes.flatMap(lane => {
+    const suggestions = timeline.lanes.flatMap((lane) => {
       if (!lane.student) return []
       const gearLevel = squadSlots[lane.slotIndex]?.gearLevel ?? 1
       const rule = rules.nsTrigger.rule(lane.student.Id)
       if (!rule) return []
       const blocks = scheduleNsBlocks({ lane, student: lane.student, rule, totalFrames, gearLevel })
       const reviewed = rules.nsScheduling.eligibility(lane.student, gearLevel).eligible
-      const intervalCandidates = reviewed ? [] : blocks.automatic.map(block => ({
-        id: `review-${block.eventId ?? `${lane.slotIndex}-${block.startFrame}`}`,
-        slotIndex: lane.slotIndex,
-        block: { ...block, eventId: `ns-confirmed-${block.eventId ?? `${lane.slotIndex}-${block.startFrame}`}`,
-          triggerSource: 'manual' as const, trigger: { source: 'manual' as const, reasons: ['interval' as const] } },
-      }))
+      const intervalCandidates = reviewed
+        ? []
+        : blocks.automatic.map((block) => ({
+            id: `review-${block.eventId ?? `${lane.slotIndex}-${block.startFrame}`}`,
+            slotIndex: lane.slotIndex,
+            block: {
+              ...block,
+              eventId: `ns-confirmed-${block.eventId ?? `${lane.slotIndex}-${block.startFrame}`}`,
+              triggerSource: 'manual' as const,
+              trigger: { source: 'manual' as const, reasons: ['interval' as const] },
+            },
+          }))
       return [...blocks.suggestions, ...intervalCandidates]
     })
     timeline.replaceSuggestions(suggestions)
@@ -83,14 +107,12 @@ export function Timeline() {
   const pxPerFrame = BASE_PX_PER_FRAME * zoom
   const totalWidth = totalFrames * pxPerFrame
 
-  /** 原生绑 wheel 事件以使用 passive: false */
   useEffect(() => {
     const el = scrollRef.current
     if (!el) return
     const handler = (e: WheelEvent) => {
       e.preventDefault()
       if (scrollMode === 'pan') {
-        // deltaMode 1 = 行滚动 (Firefox)，换算为像素
         const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY
         el.scrollLeft += delta
       } else {
@@ -106,75 +128,169 @@ export function Timeline() {
   }, [scrollMode])
 
   return (
-    <div className="ba-panel ba-cut-panel flex flex-col h-full">
-      <div className="flex items-center justify-between px-3 py-1 border-b shrink-0" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}>
-        <div className="flex items-center gap-2">
-          <span className="ba-eyebrow">{t.timeline.title}</span>
+    <div className="ba-panel ba-cut-panel timeline-panel flex flex-col h-full">
+      <div className="timeline-toolbar flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 shrink-0">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="timeline-title">
+            <span aria-hidden="true">
+              <IconTimelineGrid size={13} />
+            </span>
+            {t.timeline.title}
+          </span>
           {simComputing && (
-            <span className="text-[10px] text-gray-600 animate-pulse">⏳</span>
+            <span
+              className="inline-block w-2 h-2 rounded-full animate-pulse"
+              style={{ background: 'var(--accent)' }}
+              aria-label="computing"
+            />
           )}
           {summary && summary.total > 0 && (
             <span
-              className="text-[10px] font-medium px-1.5 py-0.5 rounded"
-              style={{ background: 'color-mix(in srgb, var(--danger) 15%, transparent)', color: 'var(--danger)' }}
+              className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+              style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
             >
               {tpl(t.timeline.problems, { n: summary.total })}
             </span>
           )}
-          {summary && summary.total === 0 && !simComputing && lanes.some(l => l.student) && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded" style={{ background: 'color-mix(in srgb, var(--ok) 10%, transparent)', color: 'var(--ok)' }}>
+          {summary && summary.total === 0 && !simComputing && activeLanes.length > 0 && (
+            <span
+              className="text-[10px] font-semibold px-2 py-0.5 rounded-full"
+              style={{ background: 'var(--ok-soft)', color: 'var(--ok)' }}
+            >
               {t.timeline.valid}
             </span>
           )}
-          {summary?.window && (
-            <span
-              className="text-[10px] px-1.5 py-0.5 rounded cursor-help font-game"
-              style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-              title={
-                tpl(t.timeline.window_consumed, { left: summary.window.left, total: summary.window.deck.length }) +
-                `\n${tpl(t.timeline.window_size, { size: summary.window.size })}`
-              }
-            >
-              🂠 {summary.window.left}/{summary.window.deck.length}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-1">
-          <button onClick={refreshNsSuggestions} className="ba-cut-btn px-1.5 py-0.5 text-[10px] text-gray-300"
-            style={{ background: 'var(--bg-surface-alt)' }} title="生成尚未通过自动调度审查的 NS 待确认建议；不会写入自动施放事实">
-            ⏱ 建议
-          </button>
           <button
+            type="button"
+            onClick={refreshNsSuggestions}
+            className="ba-layer-pill"
+            title="生成未启用自动调度的周期 NS 参考节点（确认后转为手动事件）"
+          >
+            <IconClock size={11} />
+            NS 参考
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {/* 子轨道图层开关 */}
+          <div className="flex items-center gap-1 mr-1" role="group" aria-label="Track layers">
+            <span className="text-[10px] mr-0.5 flex items-center" style={{ color: 'var(--text-muted)' }}>
+              <IconLayers size={12} />
+            </span>
+            <button
+              type="button"
+              data-active={trackLayers.attack}
+              onClick={() => toggleTrackLayer('attack')}
+              className="ba-layer-pill"
+            >
+              {t.workspace.layer_attack}
+            </button>
+            <button
+              type="button"
+              data-active={trackLayers.buff}
+              onClick={() => toggleTrackLayer('buff')}
+              className="ba-layer-pill"
+            >
+              {t.workspace.layer_buff}
+            </button>
+            <button
+              type="button"
+              data-active={trackLayers.trigger}
+              onClick={() => toggleTrackLayer('trigger')}
+              className="ba-layer-pill"
+            >
+              {t.workspace.layer_trigger}
+            </button>
+            {activeLanes.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleAllLanes}
+                className="ba-layer-pill"
+              >
+                {allLanesCollapsed ? t.workspace.expand_lanes : t.workspace.collapse_lanes}
+              </button>
+            )}
+          </div>
+
+          {/* 滚轮模式与缩放组 */}
+          <button
+            type="button"
             onClick={toggleScrollMode}
-            className="ba-cut-btn px-1.5 py-0.5 text-[10px] text-gray-300"
-            style={{ background: scrollMode === 'pan' ? 'var(--accent-soft)' : 'var(--bg-surface-alt)' }}
+            data-active={scrollMode === 'pan'}
+            className="ba-layer-pill"
             title={scrollMode === 'zoom' ? t.timeline.scroll_zoom_hint : t.timeline.scroll_pan_hint}
           >
-            {scrollMode === 'zoom' ? '🔍' : '✋'}
+            {scrollMode === 'zoom' ? <IconZoom size={12} /> : <IconPan size={12} />}
           </button>
-          <button
-            onClick={() => setZoom((z) => Math.max(MIN_ZOOM, z - ZOOM_STEP))}
-            className="ba-cut-btn px-1.5 py-0.5 text-[10px] bg-gray-700 hover:bg-gray-600 text-gray-300"
-          >
-            −
-          </button>
-          <span className="text-[10px] text-gray-400 w-8 text-center">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z + ZOOM_STEP))}
-            className="ba-cut-btn px-1.5 py-0.5 text-[10px] bg-gray-700 hover:bg-gray-600 text-gray-300"
-          >
-            +
-          </button>
+          <div className="inline-flex items-center rounded-md border overflow-hidden" style={{ borderColor: 'var(--border)', background: 'var(--bg-control)' }}>
+            <button
+              type="button"
+              aria-label={t.timeline.zoom_out}
+              disabled={zoom <= MIN_ZOOM}
+              onClick={() => setZoom((z) => Math.max(MIN_ZOOM, z - ZOOM_STEP))}
+              className="px-2 py-0.5 text-xs font-mono border-0"
+              style={{ minWidth: 24, minHeight: 24, border: 'none' }}
+            >
+              −
+            </button>
+            <span
+              className="text-[10px] font-mono w-10 text-center select-none"
+              style={{ color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}
+            >
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              aria-label={t.timeline.zoom_in}
+              disabled={zoom >= MAX_ZOOM}
+              onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z + ZOOM_STEP))}
+              className="px-2 py-0.5 text-xs font-mono border-0"
+              style={{ minWidth: 24, minHeight: 24, border: 'none' }}
+            >
+              +
+            </button>
+          </div>
         </div>
       </div>
 
-      {frameLimit != null && <button className="text-xs text-left text-amber-300" onClick={() => useTimelineStore.getState().setTotalFrames(null)}>导入时长：{frameLimit} 帧；点击恢复 Boss 默认时长</button>}
-      {/* 标尺 + 轨道共用同一个水平滚动容器 */}
-      <div ref={scrollRef} className="flex-1 overflow-x-auto overflow-y-auto min-h-0">
-        <div style={{ width: totalWidth, minHeight: '100%', paddingBottom: 48 }} className="relative">
-          <TimelineRuler totalFrames={totalFrames} pxPerFrame={pxPerFrame} />
+      <div className="timeline-legend" aria-label={t.timeline.student_legend}>
+        {activeLanes.map((lane) => (
+          <button
+            key={lane.slotIndex}
+            type="button"
+            onClick={() => focusStudentSkill(lane.student!.Id)}
+            className="timeline-chip"
+            title={`${lane.student!.Name} · 定位至技能面板`}
+            style={{ color: `hsl(${getStudentHue(lane.slotIndex)} 65% var(--legend-lightness))` }}
+          >
+            <i aria-hidden="true" />
+            {lane.student!.Name}
+          </button>
+        ))}
+        <span className="timeline-duration">
+          0:00 — {Math.floor(totalFrames / 1800)}:{String(Math.floor(totalFrames / 30) % 60).padStart(2, '0')}
+        </span>
+      </div>
+
+      {frameLimit != null && (
+        <div
+          className="mx-3 mb-2 px-3 py-1.5 rounded-lg border flex items-center justify-between text-xs"
+          style={{ background: 'var(--warn-soft)', borderColor: 'color-mix(in srgb, var(--warn) 35%, var(--border))', color: 'var(--warn)' }}
+        >
+          <span>{tpl(t.workspace.imported_duration, { frames: frameLimit })}</span>
+          <button
+            type="button"
+            onClick={() => useTimelineStore.getState().setTotalFrames(null)}
+            className="underline font-medium hover:opacity-80"
+          >
+            {t.workspace.restore_duration}
+          </button>
+        </div>
+      )}
+
+      <div ref={scrollRef} className="timeline-viewport flex-1 overflow-x-auto overflow-y-auto min-h-0">
+        <div style={{ width: `calc(${totalWidth}px + 5rem)`, minHeight: '100%', paddingBottom: 48 }} className="relative">
+          <TimelineRuler totalFrames={totalFrames} pxPerFrame={pxPerFrame} damageSlice={damageSlice} />
           <CostTrack pxPerFrame={pxPerFrame} totalWidth={totalWidth} />
           <BossTrack
             totalWidth={totalWidth}
@@ -186,7 +302,7 @@ export function Timeline() {
           {lanes.map((lane) => {
             const isCollapsed = collapsedLanes.has(lane.slotIndex)
             return (
-              <div key={lane.slotIndex}>
+              <div key={lane.slotIndex} className="timeline-student-group">
                 <TimelineLane
                   lane={lane}
                   pxPerFrame={pxPerFrame}
@@ -197,19 +313,37 @@ export function Timeline() {
                 {!isCollapsed && (
                   <>
                     <NsSuggestionTrack lane={lane} pxPerFrame={pxPerFrame} />
-                    <AttackTrack lane={lane} pxPerFrame={pxPerFrame} totalFrames={totalFrames} />
-                    <BuffTrack lane={lane} pxPerFrame={pxPerFrame} />
-                    <TriggerTrack lane={lane} pxPerFrame={pxPerFrame} />
+                    {trackLayers.attack && <AttackTrack lane={lane} pxPerFrame={pxPerFrame} totalFrames={totalFrames} />}
+                    {trackLayers.buff && <BuffTrack lane={lane} pxPerFrame={pxPerFrame} />}
+                    {trackLayers.trigger && <TriggerTrack lane={lane} pxPerFrame={pxPerFrame} />}
                   </>
                 )}
               </div>
             )
           })}
-
         </div>
       </div>
 
-      {/* 问题面板（IDE风格） */}
+      <div className="timeline-summary">
+        <span>
+          <strong>{activeLanes.length}</strong>
+          {t.timeline.students_count}
+        </span>
+        <span>
+          <strong>{lanes.reduce((count, lane) => count + lane.skills.length, 0)}</strong>
+          {t.timeline.events_count}
+        </span>
+        {simResult && simResult.nsScheduling.records.length > 0 && (
+          <span>
+            <strong style={{ color: 'var(--type-green)' }}>
+              {simResult.nsScheduling.records.filter((r) => r.status === 'executed').length}
+            </strong>
+            {t.audit.filter_auto_ns}
+          </span>
+        )}
+        <span className="timeline-summary-hint">{t.timeline.phase_legend}</span>
+      </div>
+
       <SimulationErrorPanel
         errors={summary?.errors ?? []}
         pxPerFrame={pxPerFrame}
@@ -219,4 +353,3 @@ export function Timeline() {
     </div>
   )
 }
-

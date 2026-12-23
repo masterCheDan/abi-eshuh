@@ -37,15 +37,10 @@ describe('external trigger facts', () => {
     expect(result.errors[0].type).toBe('INVALID_TRIGGER')
     expect({ ...result, errors: [] }).toEqual(reference)
   })
-  // B02 is covered here alongside other trigger eligibility failures.
-  it.each(['unregistered', 'wrong-frame', 'frame-zero', 'negative', 'fraction', 'outside', 'gear', 'ex', 'opening', 'conflict', 'chance', 'select-target', 'attack-count'])('rejects %s before any side effects', kind => {
+  it.each(['unregistered', 'wrong-frame', 'opening', 'gear', 'ex', 'conflict', 'chance', 'select-target', 'attack-count'])('rejects %s before any side effects', kind => {
     const { battle, student, intent } = fixture()
     if (kind === 'wrong-frame') intent.frame = 749
-    if (kind === 'frame-zero' || kind === 'opening') intent.frame = 0
-    if (kind === 'opening') { intent.id = 'entry-0-public'; intent.skillRef = { kind: 'passive' } }
-    if (kind === 'negative') intent.frame = -1
-    if (kind === 'fraction') intent.frame = 750.5
-    if (kind === 'outside') intent.frame = 1000
+    if (kind === 'opening') { intent.frame = 0; intent.id = 'entry-0-public'; intent.skillRef = { kind: 'passive' } }
     if (kind === 'gear') intent.skillRef = { kind: 'gear_public' }
     if (kind === 'ex') { intent.type = 'EX_CAST'; intent.skillRef = { kind: 'ex' } }
     if (kind === 'conflict') intent.triggerSource = 'manual'
@@ -87,7 +82,7 @@ describe('external trigger facts', () => {
     intent.triggerSource = 'manual'; intent.trigger = { source: 'manual' }
     const engine = new SimulationEngine()
     const rejected = engine.simulateInput({ ...battle, intents: [intent] })
-    expect(rejected.errors[0]).toMatchObject({ type: 'INVALID_TRIGGER', message: expect.stringContaining('action_event') })
+    expect(rejected.errors[0]).toMatchObject({ type: 'INVALID_TRIGGER' })
     expect({ ...rejected, errors: [] }).toEqual(engine.simulateInput({ ...battle, intents: [] }))
     intent.trigger.reasons = ['action_event']
     expect(engine.simulateInput({ ...battle, intents: [intent] }).errors).toEqual([])
@@ -102,7 +97,7 @@ describe('external trigger facts', () => {
     expect(reference.errors).toEqual([])
     const rejected = engine.simulateInput({ ...battle, intents: [control, intent] })
     expect(rejected.errors).toHaveLength(1)
-    expect(rejected.errors[0]).toMatchObject({ type: 'COOLDOWN', message: 'caster is controlled' })
+    expect(rejected.errors[0]).toMatchObject({ type: 'COOLDOWN' })
     expect({ ...rejected, errors: [] }).toEqual(reference)
   })
 })

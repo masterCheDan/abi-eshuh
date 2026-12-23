@@ -75,39 +75,17 @@ describe('乐队状态数据（CH0220_Public 施放源）', () => {
     expect(result.errors).toEqual([])
     expect(result.finalRuntimes.get(0)?.specialStacks.CH0220_Public).toBe(expected)
   })
-
-  it('4 个乐队 EX 含按等级层数的 Special 效果', () => {
-    const expected: Record<string, number[][]> = {
-      '10091': [[1, 1, 1, 1, 2]],
-      '10092': [[5]],
-      '10120': [[2]],
-      '16015': [[1]],
-    }
-    for (const [id, value] of Object.entries(expected)) {
-      const special = (database[id] as Student).Skills.E.Effects.find(effect => effect.Key === 'CH0220_Public')
-      expect(special).toMatchObject({ Type: 'Special', Target: 'Self', Key: 'CH0220_Public' })
-      expect(special?.Value).toEqual(value)
-    }
-  })
 })
 
 describe('乐队层数运行时', () => {
-  it('10091 Lv5 EX 两次施放封顶 2 层', () => {
-    const result = run([bandCopy(10091), fixture(1)], [10091, 1], [
-      ex('a', 0, 10091),
-      ex('b', 10, 10091),
-    ])
-    expect(result.errors).toEqual([])
-    expect(result.finalRuntimes.get(0)?.specialStacks.CH0220_Public).toBe(2)
-  })
+  it('连续施放按各自上限封顶层数（10091 为 2 层，10092 为 5 层）', () => {
+    const kazusa = run([bandCopy(10091), fixture(1)], [10091, 1], [ex('a', 0, 10091), ex('b', 10, 10091)])
+    expect(kazusa.errors).toEqual([])
+    expect(kazusa.finalRuntimes.get(0)?.specialStacks.CH0220_Public).toBe(2)
 
-  it('10092 一次获得 5 层并封顶', () => {
-    const result = run([bandCopy(10092), fixture(1)], [10092, 1], [
-      ex('a', 0, 10092),
-      ex('b', 10, 10092),
-    ], 100)
-    expect(result.errors).toEqual([])
-    expect(result.finalRuntimes.get(0)?.specialStacks.CH0220_Public).toBe(5)
+    const yoshimi = run([bandCopy(10092), fixture(1)], [10092, 1], [ex('a', 0, 10092), ex('b', 10, 10092)], 100)
+    expect(yoshimi.errors).toEqual([])
+    expect(yoshimi.finalRuntimes.get(0)?.specialStacks.CH0220_Public).toBe(5)
   })
 
   it('10092 每 10 秒移除 1 层直至 0', () => {

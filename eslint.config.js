@@ -8,7 +8,7 @@ import { defineConfig, globalIgnores } from 'eslint/config'
 export default defineConfig([
   globalIgnores(['dist']),
   {
-    files: ['scripts/check-effect-coverage.mjs', 'scripts/lib/*.mjs', 'src/domain/rules/*.mjs'],
+    files: ['scripts/check-effect-coverage.mjs', 'scripts/mail*.mjs', 'scripts/lib/*.mjs', 'src/domain/rules/*.mjs'],
     extends: [js.configs.recommended],
     languageOptions: { globals: globals.node },
   },

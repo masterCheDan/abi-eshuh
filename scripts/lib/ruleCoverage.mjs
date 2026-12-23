@@ -14,6 +14,7 @@ export function checkCoverage(data, catalog, bindings) {
   errors.push(...schedulingCheck.errors)
   entries.push(...schedulingCheck.entries)
   for (const [key, policy] of Object.entries(catalog.nsScheduling?.policies ?? {})) records.push(['nsScheduling.policies.' + key, policy])
+  for (const [key, policy] of Object.entries(catalog.nsScheduling?.groups ?? {})) records.push(['nsScheduling.groups.' + key, policy])
   errors.push(...validateActionCatalog(catalog))
   records.push(['actions.policy', catalog.actions?.policy])
   records.push(['actions.pendingInterruption', catalog.actions?.pendingInterruption])

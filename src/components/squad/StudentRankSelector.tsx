@@ -20,7 +20,7 @@ function RankStar({ active }: { active: boolean }) {
       {!active && (
         <path
           d="M12 5.52 14 9.57l4.47.65-3.24 3.15.77 4.45L12 15.72l-4 2.1.77-4.45-3.24-3.15L10 9.57l2-4.05Z"
-          fill="rgba(15, 23, 42, 0.48)"
+          fill="var(--bg-surface-alt)"
         />
       )}
     </svg>
@@ -36,10 +36,11 @@ export function StudentRankSelector({ slotIndex }: StudentRankSelectorProps) {
 
   return (
     <div
-      className="flex h-8 w-fit shrink-0 items-center rounded-full px-2"
+      className="flex min-h-8 w-fit max-w-full flex-wrap items-center gap-y-1 rounded-lg border px-1 py-1"
       style={{
-        background: 'rgba(17, 18, 22, 0.72)',
-        boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.035), 0 1px 2px rgba(0,0,0,0.18)',
+        background: 'var(--bg-surface-alt)',
+        borderColor: 'var(--border)',
+
       }}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
@@ -55,11 +56,11 @@ export function StudentRankSelector({ slotIndex }: StudentRankSelectorProps) {
               disabled={belowBase}
               aria-label={`${level}星`}
               aria-pressed={slot.starLevel === level}
-              title={belowBase ? `初始星级最低为 ${slot.student!.StarGrade}★` : `设为 ${level}★`}
+              title={belowBase ? `最低星级为初始星级 (${slot.student!.StarGrade}★)` : `设为 ${level}★`}
               className="flex h-5 w-5 items-center justify-center transition-transform enabled:hover:scale-110 disabled:cursor-not-allowed"
               style={{
-                color: active ? '#ffc928' : '#55491f',
-                filter: active ? 'drop-shadow(0 0 2px rgba(255, 201, 40, 0.28))' : 'none',
+                color: active ? 'var(--type-gold)' : 'var(--rank-empty)',
+
               }}
               onClick={() => setStarLevel(slot.index, level)}
             >
@@ -78,11 +79,11 @@ export function StudentRankSelector({ slotIndex }: StudentRankSelectorProps) {
               type="button"
               aria-label={`专武${level}星`}
               aria-pressed={slot.uniqueWeaponLevel === level}
-              title={`专武${level}${slot.uniqueWeaponLevel === level ? '；再次点击取消专武' : '；选择后自动升至 5★'}${level === 2 ? '，解锁强化被动' : ''}${level === 4 && slot.slotType === 'Support' ? '，Cost 上限 +0.5' : ''}`}
+              title={`专武 ★${level}${slot.uniqueWeaponLevel === level ? '（再次点击卸下）' : '（启用后星级自动升至 5★）'}${level === 2 ? ' · 解锁强化被动 (PS+)' : ''}${level === 3 ? ' · 强化对应地形适性' : ''}${level === 4 && slot.slotType === 'Support' ? ' · 队伍 Cost 上限 +0.5' : ''}`}
               className="flex h-5 w-5 items-center justify-center transition-transform hover:scale-110"
               style={{
-                color: active ? '#35c9ed' : '#234552',
-                filter: active ? 'drop-shadow(0 0 2px rgba(53, 201, 237, 0.32))' : 'none',
+                color: active ? 'var(--accent)' : 'var(--rank-empty)',
+
               }}
               onClick={() => setUniqueWeaponLevel(
                 slot.index,

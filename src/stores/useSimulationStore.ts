@@ -15,6 +15,7 @@ import { useBossStore } from './useBossStore'
 import { currentPlanSnapshot } from './currentPlan'
 import { scheduleSimulation } from './simulationTransaction'
 import { alignNsScheduling, useNsSchedulingStore } from './useNsSchedulingStore'
+import { useDamageStore } from './useDamageStore'
 
 const TERRAIN_INDEX: Record<string, number> = { Street: 0, Outdoor: 1, Indoor: 2 }
 
@@ -50,6 +51,7 @@ export const useSimulationStore = create<SimulationStore>((set) => {
     )
 
     const result = runSimulation({
+      damage: useDamageStore.getState().config,
       maxFrame: currentPlanSnapshot().env.maxFrame,
       lanes,
       students,
@@ -87,6 +89,28 @@ export const useSimulationStore = create<SimulationStore>((set) => {
     })
   })
   useNsSchedulingStore.subscribe(() => {
+    scheduleSimulation(() => {
+      if (debounceTimer) clearTimeout(debounceTimer)
+      set({ computing: true })
+      debounceTimer = setTimeout(doSimulate, 200)
+    })
+  })
+
+  const damageSimKey = (cfg: ReturnType<typeof useDamageStore.getState>['config']) => JSON.stringify({
+    enabled: cfg.enabled,
+    enemy: cfg.enemy,
+    students: cfg.students,
+    syncBoss: cfg.syncBoss,
+    bossPhaseIndex: cfg.bossPhaseIndex,
+    includeSupportTransfer: cfg.includeSupportTransfer,
+    growth: cfg.growth,
+  })
+  let lastDamageSimKey = damageSimKey(useDamageStore.getState().config)
+
+  useDamageStore.subscribe(({ config }) => {
+    const nextKey = damageSimKey(config)
+    if (nextKey === lastDamageSimKey) return
+    lastDamageSimKey = nextKey
     scheduleSimulation(() => {
       if (debounceTimer) clearTimeout(debounceTimer)
       set({ computing: true })

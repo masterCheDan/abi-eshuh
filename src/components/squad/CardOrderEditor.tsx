@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { useSquadStore } from '../../stores/useSquadStore'
 import { StudentAvatar } from '../student-panel/StudentAvatar'
 import type { Student } from '../../types/student'
-import { useI18n, tpl } from '../../i18n'
+import { useI18n } from '../../i18n'
 import { useSimulationStore } from '../../stores/useSimulationStore'
 import type { CardStateSnapshot } from '../../engine'
+import { IconChevron } from '../common/Icons'
 
 export function CardOrderEditor() {
     const { t } = useI18n()
@@ -76,7 +77,7 @@ export function CardOrderEditor() {
                         className={`rounded-lg transition-all ${isHand
                             ? 'ring-2 ring-blue-400/60'
                             : 'ring-1 ring-gray-600/30'
-                        } ${isSelected ? 'ring-offset-2 ring-offset-gray-800 scale-110' : ''}`}
+                        } ${isSelected ? 'ring-offset-2 scale-110' : ''}`}
                         style={{
                             background: isHand ? 'rgba(59,130,246,0.08)' : undefined,
                         }}
@@ -185,25 +186,23 @@ export function CardOrderEditor() {
             <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2">
                     <button
+                        type="button"
                         onClick={() => setCollapsed(c => !c)}
-                        className="text-[10px] w-4 h-4 flex items-center justify-center rounded hover:bg-white/10"
-                        style={{ color: 'var(--text-muted)' }}
+                        className="w-5 h-5 flex items-center justify-center rounded transition-colors"
+                        style={{ color: 'var(--text-muted)', background: 'var(--bg-control)' }}
                     >
-                        {collapsed ? '▶' : '▼'}
+                        <IconChevron expanded={!collapsed} size={12} />
                     </button>
                     <span className="ba-eyebrow">{t.card_order.title}</span>
-                    <span className="text-[10px] font-game px-1.5 py-0.5 rounded" style={{ background: 'rgba(59,130,246,0.1)', color: '#60a5fa' }}>
-                        {tpl(t.card_order.window, { n: windowSize })}
-                    </span>
                 </div>
                 <button
                     onClick={toggleDeckOrder}
                     className={`text-[10px] px-2 py-0.5 rounded border transition-colors ${custom ? 'bg-blue-600/20 text-blue-400 border-blue-500/40' : ''
                         }`}
                     style={{
-                        background: custom ? 'rgba(59,130,246,0.15)' : 'var(--bg-surface-alt)',
-                        color: custom ? '#60a5fa' : 'var(--text-muted)',
-                        borderColor: custom ? 'rgba(59,130,246,0.3)' : 'var(--border)',
+                        background: custom ? 'var(--accent-soft)' : 'var(--bg-control)',
+                        color: custom ? 'var(--accent)' : 'var(--text-muted)',
+                        borderColor: custom ? 'var(--accent)' : 'var(--border)',
                     }}
                 >
                     {custom ? t.card_order.enabled : t.card_order.disabled}
@@ -212,12 +211,6 @@ export function CardOrderEditor() {
 
             {!collapsed && (
                 <>
-                    {!custom && (
-                        <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                            {t.card_order.disabled_hint}
-                        </p>
-                    )}
-
                     {custom && (
                         <div className="flex flex-col gap-2">
                             {renderOrderedCards()}
@@ -236,11 +229,6 @@ export function CardOrderEditor() {
                                 </div>
                             )}
 
-                            {isOrdered && (
-                                <p className="text-[9px]" style={{ color: 'var(--text-muted)' }}>
-                                    {t.card_order.help}
-                                </p>
-                            )}
                         </div>
                     )}
 
@@ -250,7 +238,7 @@ export function CardOrderEditor() {
                                 {t.card_order.result}
                             </div>
                             <div className="flex items-center gap-2">
-                                <span className="w-12 shrink-0 text-[9px]" style={{ color: '#67e8f9' }}>{t.card_order.hand}</span>
+                                <span className="w-12 shrink-0 text-[9px] font-semibold" style={{ color: 'var(--accent)' }}>{t.card_order.hand}</span>
                                 <div className="flex flex-wrap gap-2">
                                     {runtimeWindow.hand.map(renderRuntimeCard)}
                                 </div>

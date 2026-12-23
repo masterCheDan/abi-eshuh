@@ -39,7 +39,7 @@ export function resolveSkill(student: Student, ref: SkillRef, levels?: number | 
   }
   if (ref.kind === 'public' || ref.kind === 'gear_public') {
     const skill = ref.kind === 'gear_public' ? student.Skills.G : student.Skills.P
-    return skill ? { ref, name: skill.Name, duration: skill.Duration ?? 60, cost: 0, effects: skill.Effects, action: 'NS', level: level.ns } : null
+    return skill ? { ref, name: skill.Name, duration: skill.Duration ?? 60, cost: 0, effects: rules.nsScheduling.resolveEffects(student, ref, level.ns), action: 'NS', level: level.ns } : null
   }
   if (ref.kind === 'passive' || ref.kind === 'weapon_passive') {
     const skill = ref.kind === 'passive' ? student.Skills.PS : student.Skills.WP

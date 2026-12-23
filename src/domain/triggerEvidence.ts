@@ -6,13 +6,13 @@ const sources = new Set(['manual', 'automatic'])
 const reasons = new Set(['chance', 'random_target', 'hp_threshold', 'external_state', 'action_event', 'interval'])
 export function normalizeTrigger(input: { trigger?: unknown; triggerSource?: unknown }): { trigger: TriggerEvidence; triggerSource: TriggerSource } | { error: string } {
   const raw = input.trigger
-  if (raw !== undefined && (raw === null || typeof raw !== 'object' || Array.isArray(raw))) return { error: '触发事实格式非法' }
+  if (raw !== undefined && (raw === null || typeof raw !== 'object' || Array.isArray(raw))) return { error: '触发参数格式无效' }
   const evidence = raw as Partial<TriggerEvidence> | undefined
-  if (input.triggerSource !== undefined && !sources.has(String(input.triggerSource))) return { error: '触发来源非法' }
-  if (evidence && !sources.has(String(evidence.source))) return { error: '触发事实缺少合法来源' }
-  if (evidence && input.triggerSource != null && input.triggerSource !== evidence.source) return { error: '两个触发来源字段互相矛盾' }
-  if (evidence?.reasons != null && (!Array.isArray(evidence.reasons) || evidence.reasons.some(r => !reasons.has(r)))) return { error: '人工确认原因非法' }
-  if (evidence?.conditionEndFrame != null && (!Number.isInteger(evidence.conditionEndFrame) || evidence.conditionEndFrame < 0)) return { error: '条件结束帧必须是非负整数' }
+  if (input.triggerSource !== undefined && !sources.has(String(input.triggerSource))) return { error: '触发来源无效' }
+  if (evidence && !sources.has(String(evidence.source))) return { error: '触发参数缺少有效来源' }
+  if (evidence && input.triggerSource != null && input.triggerSource !== evidence.source) return { error: '触发来源字段不一致' }
+  if (evidence?.reasons != null && (!Array.isArray(evidence.reasons) || evidence.reasons.some(r => !reasons.has(r)))) return { error: '触发前提标识无效' }
+  if (evidence?.conditionEndFrame != null && (!Number.isInteger(evidence.conditionEndFrame) || evidence.conditionEndFrame < 0)) return { error: '效果失效帧必须为非负整数' }
   const source = (evidence?.source ?? input.triggerSource ?? 'manual') as TriggerSource
   return { triggerSource: source, trigger: { ...evidence, source } }
 }
@@ -31,12 +31,12 @@ export function requiredTriggerReasons(effects: readonly SkillEffect[], studentI
 /** Eligibility only; does not infer attacks, external HP or delayed retries. */
 export function automaticNsError(student: Student, ref: SkillRef, effects: readonly SkillEffect[], gearLevel: number, frame: number): string | null {
   const expected = gearLevel > 0 && student.Skills.G ? 'gear_public' : 'public'
-  if (ref.kind !== expected) return '自动触发只支持与当前爱用品匹配的周期 NS；开局和关联 EX 效果由引擎生成'
+  if (ref.kind !== expected) return '自动触发仅支持与当前爱用品状态一致的周期型 NS'
   const rule = rules.nsTrigger.rule(student.Id)
-  if (!rule) return '没有登记该技能的自动触发规则'
-  if (rule.kind !== 'interval') return '攻击次数型 NS 需要转为人工确认，不能作为已验证自动事件'
-  if (rules.targeting.requiresManualTarget([...effects]) || requiredTriggerReasons(effects).length || effects.some(e => e.Duration != null && e.Duration < 0)) return '该技能需要用户选择目标或确认外部条件'
+  if (!rule) return '该技能未配置自动触发规则'
+  if (rule.kind !== 'interval') return '普攻计数型 NS 需通过手动事件确认施放帧'
+  if (rules.targeting.requiresManualTarget([...effects]) || requiredTriggerReasons(effects).length || effects.some(e => e.Duration != null && e.Duration < 0)) return '该技能需手动指定目标或确认外部状态前提'
   const period = rule.seconds * 30
-  if (!Number.isInteger(frame) || frame <= 0 || frame % period !== 0) return `自动 NS 应在开战起算的 ${period} 帧周期触发`
+  if (!Number.isInteger(frame) || frame <= 0 || frame % period !== 0) return `周期型自动 NS 须在 ${period} 帧的整数倍时刻触发`
   return null
 }

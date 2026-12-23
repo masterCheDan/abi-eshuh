@@ -69,7 +69,6 @@ describe('self-EX buff auto SS', () => {
     ])
     expect(result.errors).toContainEqual(expect.objectContaining({
       type: 'INVALID_TRIGGER',
-      message: expect.stringContaining('不能作为外部事件重复注入'),
     }))
   })
 

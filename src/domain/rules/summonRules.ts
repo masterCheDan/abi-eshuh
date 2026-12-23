@@ -14,7 +14,7 @@ export interface SummonRule {
   spawnCount?: (ref: SkillRef) => number
 }
 
-export const VEHICLES = new Set([30000, 30001, 30002, 30003, 30004, 30005, 36001])
+export const VEHICLES = new Set([30000, 30001, 30002, 30003, 30004, 30005, 36001, 36002])
 export const COVERS = new Set([99997, 99998, 99999])
 
 /**
@@ -29,6 +29,7 @@ export const SUMMON_RULES: Readonly<Record<number, SummonRule>> = {
   30004: { kind: 'vehicle', replaceScope: 'vehicle' },
   30005: { kind: 'vehicle', replaceScope: 'vehicle' },
   36001: { kind: 'vehicle', replaceScope: 'vehicle' },
+  36002: { kind: 'vehicle', replaceScope: 'vehicle' },
   99997: { kind: 'cover', replaceScope: 'owner', durationMs: 40_000 },
   99998: { kind: 'cover', replaceScope: 'owner', durationMs: 40_000 },
   99999: { kind: 'cover', replaceScope: 'owner' },

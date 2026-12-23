@@ -2,17 +2,18 @@ import { useState, useEffect } from 'react'
 import { useBossStore } from '../../stores/useBossStore'
 import type { BossTerrain, BossArmorType } from '../../types/boss'
 import { useI18n } from '../../i18n'
+import { IconChevron } from '../common/Icons'
 
 const ALL_ARMOR_TYPES: BossArmorType[] = [
   'LightArmor', 'HeavyArmor', 'Unarmed', 'ElasticArmor', 'CompositeArmor',
 ]
 
 const ARMOR_COLORS: Record<BossArmorType, string> = {
-  LightArmor: '#ef4444',
-  HeavyArmor: '#eab308',
-  Unarmed: '#4f90ff',
-  ElasticArmor: '#c97eff',
-  CompositeArmor: '#22c55e',
+  LightArmor: 'var(--type-red)',
+  HeavyArmor: 'var(--type-gold)',
+  Unarmed: 'var(--type-blue)',
+  ElasticArmor: 'var(--type-purple)',
+  CompositeArmor: 'var(--type-green)',
 }
 
 export function BossPanel() {
@@ -37,11 +38,12 @@ export function BossPanel() {
     <div className="ba-panel ba-cut-panel p-3">
       <div className="flex items-center gap-2 mb-3">
         <button
+          type="button"
           onClick={() => setCollapsed((c) => !c)}
-          className="text-[10px] w-4 h-4 flex items-center justify-center rounded hover:bg-white/10"
-          style={{ color: 'var(--text-muted)' }}
+          className="w-5 h-5 flex items-center justify-center rounded transition-colors"
+          style={{ color: 'var(--text-muted)', background: 'var(--bg-control)' }}
         >
-          {collapsed ? '▶' : '▼'}
+          <IconChevron expanded={!collapsed} size={12} />
         </button>
         <h2 className="ba-eyebrow">{t.boss.title}</h2>
       </div>
@@ -80,15 +82,15 @@ export function BossPanel() {
                       onClick={() => selectTerrain(terrain as BossTerrain)}
                       className="flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded border font-medium transition-colors"
                       style={{
-                        background: selectedTerrain === terrain ? 'var(--accent)' : 'var(--bg-surface-alt)',
-                        color: selectedTerrain === terrain ? '#fff' : 'var(--text-secondary)',
+                        background: selectedTerrain === terrain ? 'var(--accent-soft)' : 'var(--bg-surface-alt)',
+                        color: selectedTerrain === terrain ? 'var(--accent)' : 'var(--text-secondary)',
                         borderColor: selectedTerrain === terrain ? 'var(--accent)' : 'var(--border)',
                       }}
                     >
                       <img
                         src={`${import.meta.env.BASE_URL}ui/Terrain_${terrain}.png`}
                         alt=""
-                        className="w-4 h-4 object-contain"
+                        className="theme-symbol w-4 h-4 object-contain"
                         onError={(e) => { (e.target as HTMLImageElement).style.display = 'none' }}
                       />
                       {t.terrain[terrain as BossTerrain] || terrain}
@@ -129,9 +131,9 @@ export function BossPanel() {
                       onClick={() => selectArmorType(a)}
                       className="text-[11px] px-2.5 py-1 rounded border font-medium transition-colors"
                       style={{
-                        background: selectedArmorType === a ? ARMOR_COLORS[a] : `${ARMOR_COLORS[a]}18`,
+                        background: selectedArmorType === a ? ARMOR_COLORS[a] : `color-mix(in srgb, ${ARMOR_COLORS[a]} 10%, transparent)`,
                         color: selectedArmorType === a ? '#fff' : ARMOR_COLORS[a],
-                        borderColor: selectedArmorType === a ? ARMOR_COLORS[a] : `${ARMOR_COLORS[a]}40`,
+                        borderColor: selectedArmorType === a ? ARMOR_COLORS[a] : `color-mix(in srgb, ${ARMOR_COLORS[a]} 30%, transparent)`,
                       }}
                     >
                       {t.armor[a]}

@@ -31,7 +31,7 @@ describe('transaction and suggestions', () => {
     expect(useTimelineStore.getState().lanes[1].skills[0].targetSummonRefs).toHaveLength(1)
     expect(useBossStore.getState().selectedArmorType).toBe(s.env.armorType)
     expect(useSquadStore.getState().deckOrder).toEqual(s.deckOrder)
-    expect(useNsSchedulingStore.getState().config).toEqual({ enabled: false, ruleVersion: 1, nsModes: ['manual', 'manual', 'manual'] })
+    expect(useNsSchedulingStore.getState().config).toEqual({ enabled: false, ruleVersion: 2, nsModes: ['manual', 'manual', 'manual'] })
   })
   it('requires explicit confirmation and does not repeat a confirmed suggestion', async () => {
     const { useTimelineStore } = await import('./useTimelineStore')

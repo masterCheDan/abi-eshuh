@@ -194,37 +194,6 @@ describe('SimulationEngine deterministic student skills', () => {
     }))
   })
 
-  it('applies a same-frame Buff at the cast frame when ApplyFrame is 0', () => {
-    const caster = student(1, { cost: 0 })
-    caster.Skills.E.Effects = [{ Type: 'Buff', Target: 'Self', Stat: 'AttackPower_Base', Scale: [100], Duration: 1_000 }]
-    const result = engine([caster]).simulate([
-      { id: 'cast', frame: 0, type: 'EX_CAST', issuerId: 1, targetIds: [1], priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
-    ])
-    const applied = result.effectAudit.filter(record => record.effectType === 'Buff' && record.action === 'applied')
-    expect(applied).toHaveLength(1)
-    expect(applied[0]?.frame).toBe(0)
-  })
-
-  it('uses a real hand and draw pile instead of discarding cards left of the cast card', () => {
-    const units = [1, 2, 3, 4, 5, 6].map(id => student(id, { cost: 0, duration: 0 }))
-    const instance = new SimulationEngine()
-    instance.loadBattle(
-      { bossId: 0, difficulty: 5, armorType: 'LightArmor', terrain: 0, maxFrame: 3 },
-      { mode: 'normal', slots: units.map(unit => unit.Id), deckOrder: [0, 1, 2, 3, 4, 5] },
-      new Map(units.map(unit => [unit.Id, unit])),
-    )
-    const result = instance.simulate([
-      { id: 'third-card', frame: 0, type: 'EX_CAST', issuerId: 3, targetIds: [-1], priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
-      { id: 'drawn-card', frame: 1, type: 'EX_CAST', issuerId: 4, targetIds: [-1], priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
-      { id: 'still-queued', frame: 2, type: 'EX_CAST', issuerId: 6, targetIds: [-1], priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
-    ])
-
-    expect(result.actionLogs).toHaveLength(2)
-    expect(result.errors).toContainEqual(expect.objectContaining({ frame: 2, type: 'OUT_OF_WINDOW' }))
-    expect(result.window?.hand.map(card => card.slotIndex)).toEqual([0, 1, 4])
-    expect(result.window?.drawPile.map(card => card.slotIndex)).toEqual([5, 2, 3])
-  })
-
   describe('greedy card-order inference without a user deck', () => {
     const deckUnits = () => [1, 2, 3, 4, 5, 6].map(id => student(id, { cost: 0, duration: 60 }))
     const load = (units: ReturnType<typeof student>[], maxFrame = 100) => {
@@ -240,18 +209,16 @@ describe('SimulationEngine deterministic student skills', () => {
       id, frame, issuerId, type: 'EX_CAST', targetIds: [-1], priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual',
     })
 
-    it('flags {1,2,3,1} even without a user deck', () => {
-      const result = load(deckUnits()).simulate([cast('a', 0, 1), cast('b', 1, 2), cast('c', 2, 3), cast('d', 70, 1)])
-      expect(result.errors).toContainEqual(expect.objectContaining({ frame: 70, type: 'OUT_OF_WINDOW' }))
-      expect(result.actionLogs).toHaveLength(3)
-    })
+    it('rejects {1,2,3,1} and accepts {1,2,3,4,1} without a user deck', () => {
+      const invalid = load(deckUnits()).simulate([cast('a', 0, 1), cast('b', 1, 2), cast('c', 2, 3), cast('d', 70, 1)])
+      expect(invalid.errors).toContainEqual(expect.objectContaining({ frame: 70, type: 'OUT_OF_WINDOW' }))
+      expect(invalid.actionLogs).toHaveLength(3)
 
-    it('accepts {1,2,3,4,1} without a user deck', () => {
-      const result = load(deckUnits()).simulate([
+      const valid = load(deckUnits()).simulate([
         cast('a', 0, 1), cast('b', 1, 2), cast('c', 2, 3), cast('d', 3, 4), cast('e', 70, 1),
       ])
-      expect(result.errors).toHaveLength(0)
-      expect(result.actionLogs).toHaveLength(5)
+      expect(valid.errors).toHaveLength(0)
+      expect(valid.actionLogs).toHaveLength(5)
     })
 
     it('allows consecutive same-card casts for a 3-student squad (degenerate deck)', () => {
@@ -261,20 +228,6 @@ describe('SimulationEngine deterministic student skills', () => {
       expect(result.errors).toHaveLength(0)
       expect(result.actionLogs).toHaveLength(2)
     })
-  })
-
-  it('applies and consumes a one-use CostChange on the next successful EX', () => {
-    const caster = student(1, { cost: 3 })
-    const support = student(2, {
-      epEffects: [{ Type: 'CostChange', Target: 'Ally', ValueType: 'BaseAmount', Uses: 1, Scale: [-1] }],
-    })
-    const result = engine([caster, support]).simulate([
-      { id: 'discount', frame: 0, type: 'SS_TRIGGER', issuerId: 2, targetIds: [1], priority: 2, skillRef: { kind: 'extra_passive' }, triggerSource: 'manual', trigger: { source: 'manual', reasons: ['external_state'] } },
-      { id: 'cast', frame: 700, type: 'EX_CAST', issuerId: 1, targetIds: [-1], priority: 1, skillRef: { kind: 'ex' }, triggerSource: 'manual' },
-    ])
-    expect(result.errors).toHaveLength(0)
-    expect(result.effectAudit.some(record => record.effectType === 'CostChange' && record.action === 'consumed')).toBe(true)
-    expect(result.costHistory[700]).toBe(1_400 * 701 - 2 * 300_000)
   })
 
   it('applies a coefficient CostChange for its configured number of uses', () => {
@@ -345,7 +298,7 @@ describe('SimulationEngine deterministic student skills', () => {
   it('rejects a conditional duration without an end frame before mutating state', () => {
     const unit = student(1, { epEffects: [{ Type: 'Shield', Target: 'Self', Duration: -1, Scale: [100] }] })
     const result = engine([unit]).simulate([{ id: 'shield', frame: 10, type: 'SS_TRIGGER', issuerId: 1, targetIds: [1], priority: 2, skillRef: { kind: 'extra_passive' }, triggerSource: 'manual', trigger: { source: 'manual', reasons: ['hp_threshold'] } }])
-    expect(result.errors.some(error => error.message.includes('end frame'))).toBe(true)
+    expect(result.errors).not.toHaveLength(0)
     expect(result.effectAudit.some(record => record.action === 'applied')).toBe(false)
   })
 

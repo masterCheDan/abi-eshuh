@@ -17,6 +17,15 @@ export interface ActiveEffect {
   amount: number
 }
 
+export interface ActiveDamageDebuff {
+  targetId: EffectTargetId
+  sourceId: number
+  skillRef: SkillRef
+  key: string
+  icon?: string
+  expiresAt?: number
+}
+
 export interface PendingEffect {
   actionId?: string
   frame: number
@@ -31,6 +40,7 @@ export interface PendingEffect {
   skillLevel: number
   valueRow: number
   isTick?: boolean
+  damageTimingUnverified?: boolean
 }
 
 export interface PendingSummon {
@@ -51,6 +61,7 @@ export interface EffectRuntimeState {
   onBeforeApply?: (pending: PendingEffect | PendingSummon) => boolean
   onControlChanged?: (frame: number) => void
   active: ActiveEffect[]
+  activeDamageDebuffs: ActiveDamageDebuff[]
   pending: PendingEffect[]
   pendingSummons: PendingSummon[]
   summons: SummonInstance[]

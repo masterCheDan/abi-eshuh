@@ -249,7 +249,7 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
         <button
           onClick={handleAdd}
           disabled={!canAct}
-          className={`text-xs rounded px-3 py-1 font-medium ${canAct ? 'bg-blue-600 hover:bg-blue-500 text-white' : 'bg-gray-600 text-gray-400 cursor-not-allowed'}`}
+          className={`text-xs rounded px-3 py-1 font-medium ${canAct ? 'skill-action' : 'skill-action-disabled'}`}
         >
           {t.skill.add}
         </button>

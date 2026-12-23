@@ -38,11 +38,11 @@ export interface StudentSkillColors {
   label: string
 }
 
-/** 主题相关的色阶参数：暗色霓虹感，亮色加深防洗白 */
+/** 两套主题共享色相，分别调整明度与饱和度。 */
 function themeLevels(dark: boolean) {
   return dark
-    ? { sat: 78, preL: 55, activeL: 55, afterL: 50, borderL: 66, alphaK: 1 }
-    : { sat: 85, preL: 48, activeL: 48, afterL: 45, borderL: 38, alphaK: 0.85 }
+    ? { sat: 58, preL: 52, activeL: 52, afterL: 50, borderL: 70, alphaK: 1 }
+    : { sat: 62, preL: 56, activeL: 56, afterL: 45, borderL: 38, alphaK: 0.9 }
 }
 
 /** 从 slotIndex 生成技能块样式 */
@@ -60,8 +60,8 @@ export function studentSkillStyles(
 } {
   const h = getStudentHue(slotIndex)
   const lv = themeLevels(dark)
-  const heavy = { alpha: 0.65, border: true }
-  const light = { alpha: 0.25, border: false }
+  const heavy = { alpha: 0.78, border: true }
+  const light = { alpha: 0.38, border: false }
   const vLight = { alpha: 0.12, border: false }
 
   const [preAlpha, activeAlpha] = damage
