@@ -17,6 +17,13 @@ import {
   type SkillActionKind,
 } from '../../domain/multiTarget'
 import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
+import { OIL_CRAB_BOSS_ID, useOilCrabStore } from '../../stores/useOilCrabStore'
+import {
+  getEffectivePhaseTransitions,
+  removeBossPhaseTransition,
+  setBossStartingPhase,
+  upsertBossPhaseTransition,
+} from '../../stores/phaseTransitions'
 import { useSimulationStore } from '../../stores/useSimulationStore'
 import { useStudentStore } from '../../stores/useStudentStore'
 import type { SimulationResult } from '../../engine/model/types'
@@ -51,18 +58,31 @@ export function PhaseTargetPanel({
 }: PhaseTargetPanelProps) {
   const config = useMultiTargetStore((s) => s.config)
   const importNotices = useMultiTargetStore((s) => s.importNotices)
-  const setStartingPhaseIndex = useMultiTargetStore((s) => s.setStartingPhaseIndex)
-  const upsertPhaseTransition = useMultiTargetStore((s) => s.upsertPhaseTransition)
-  const removePhaseTransition = useMultiTargetStore((s) => s.removePhaseTransition)
   const setPhaseDefaultFocus = useMultiTargetStore((s) => s.setPhaseDefaultFocus)
   const upsertPerCastOverride = useMultiTargetStore((s) => s.upsertPerCastOverride)
   const removePerCastOverride = useMultiTargetStore((s) => s.removePerCastOverride)
+  const oilCrabRevision = useOilCrabStore((s) => s.revision)
+  const oilCrabByDifficulty = useOilCrabStore((s) => s.byDifficulty)
+  const getOilCrabConfig = useOilCrabStore((s) => s.getConfig)
   const storeSimulation = useSimulationStore((s) => s.result)
   const storeStudents = useStudentStore((s) => s.students)
   const simulation = simulationResult !== undefined ? simulationResult : storeSimulation
   const students = studentsOverride !== undefined ? studentsOverride : storeStudents
 
+  const isOilCrab = bossId === OIL_CRAB_BOSS_ID
+  const oilCrabConfig = useMemo(() => {
+    void oilCrabRevision
+    void oilCrabByDifficulty
+    return isOilCrab ? getOilCrabConfig(difficulty) : null
+  }, [isOilCrab, difficulty, oilCrabRevision, oilCrabByDifficulty, getOilCrabConfig])
+
+  const effective = useMemo(
+    () => getEffectivePhaseTransitions(bossId, difficulty, config, oilCrabConfig),
+    [bossId, difficulty, config, oilCrabConfig],
+  )
+
   const [newFrame, setNewFrame] = useState('900')
+  const [transitionError, setTransitionError] = useState<string | null>(null)
   const [showAllPending, setShowAllPending] = useState(false)
 
   const pendingAutoCasts = useMemo(() => {
@@ -86,7 +106,7 @@ export function PhaseTargetPanel({
         studentId: aa.issuerId,
         action: 'AA',
         frame: aa.frame,
-        phaseIndex: aa.lockedPhaseIndex ?? resolvePhaseAtFrame(config.startingPhaseIndex, config.phaseTransitions, aa.frame),
+        phaseIndex: aa.lockedPhaseIndex ?? resolvePhaseAtFrame(effective.startingPhaseIndex, effective.phaseTransitions, aa.frame),
         reason: aa.damageIncompleteReason,
       })
     }
@@ -105,12 +125,12 @@ export function PhaseTargetPanel({
         studentId: eff.issuerId,
         action: 'NS',
         frame: castFrame,
-        phaseIndex: eff.lockedPhaseIndex ?? resolvePhaseAtFrame(config.startingPhaseIndex, config.phaseTransitions, castFrame),
+        phaseIndex: eff.lockedPhaseIndex ?? resolvePhaseAtFrame(effective.startingPhaseIndex, effective.phaseTransitions, castFrame),
         reason: eff.damageIncompleteReason,
       })
     }
     return items.sort((a, b) => a.frame - b.frame)
-  }, [simulation, config.startingPhaseIndex, config.phaseTransitions])
+  }, [simulation, effective.startingPhaseIndex, effective.phaseTransitions])
 
   const visiblePendingAutoCasts = showAllPending ? pendingAutoCasts : pendingAutoCasts.slice(0, 20)
 
@@ -123,24 +143,50 @@ export function PhaseTargetPanel({
     if (!catalog) return []
     return validatePhaseTransitions(
       catalog.phases.length,
-      config.startingPhaseIndex,
-      config.phaseTransitions,
+      effective.startingPhaseIndex,
+      effective.phaseTransitions,
     )
-  }, [catalog, config.startingPhaseIndex, config.phaseTransitions])
+  }, [catalog, effective.startingPhaseIndex, effective.phaseTransitions])
 
   if (!catalog) return null
 
   const isMultiPhase = catalog.phases.length > 1
   const nextAvailablePhase = catalog.phases.find(
     (p) =>
-      p.phaseIndex > config.startingPhaseIndex &&
-      !config.phaseTransitions.some((tr) => tr.toPhaseIndex === p.phaseIndex),
+      p.phaseIndex > effective.startingPhaseIndex &&
+      !effective.phaseTransitions.some((tr) => tr.toPhaseIndex === p.phaseIndex),
   )
 
   const handleAddTransition = () => {
     if (!nextAvailablePhase) return
-    const frame = Math.max(0, Math.min(totalFrames, Math.trunc(Number(newFrame) || 0)))
-    upsertPhaseTransition(nextAvailablePhase.phaseIndex, frame)
+    const trimmed = newFrame.trim()
+    if (!/^\d+$/.test(trimmed)) {
+      setTransitionError('转场完成帧必须为非负整数')
+      return
+    }
+    const frame = Number(trimmed)
+    const err = upsertBossPhaseTransition({
+      bossId,
+      difficulty,
+      totalFrames,
+      toPhaseIndex: nextAvailablePhase.phaseIndex,
+      completeFrame: frame,
+    })
+    if (err) {
+      setTransitionError(
+        err.code === 'out_of_range'
+          ? `转场完成帧需在 0 — ${totalFrames} 范围内`
+          : err.code === 'transition_start_out_of_range'
+            ? err.durationFrames > 0
+              ? `已保留原转场时长 ${err.durationFrames}F，完成帧不能早于 ${err.minCompleteFrame}F（否则开始帧早于 0）`
+              : `转场完成帧必须晚于已设转场开始帧（≥ ${err.minCompleteFrame}F）`
+            : err.code === 'invalid_order'
+              ? err.detail
+              : '转场完成帧无效',
+      )
+      return
+    }
+    setTransitionError(null)
   }
 
   return (
@@ -171,31 +217,40 @@ export function PhaseTargetPanel({
 
       {isMultiPhase && (
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[10px]">
-            <span style={{ color: 'var(--text-muted)' }}>起始阶段</span>
-            <select
-              aria-label="起始阶段"
-              value={Math.min(config.startingPhaseIndex, catalog.phases.length - 1)}
-              onChange={(e) => setStartingPhaseIndex(Number(e.target.value))}
-              className="rounded border px-1.5 py-0.5 text-[10px]"
-              style={{
-                background: 'var(--bg-surface)',
-                color: 'var(--text-primary)',
-                borderColor: 'var(--border)',
-              }}
-            >
-              {catalog.phases.map((p) => (
-                <option key={p.phaseIndex} value={p.phaseIndex}>
-                  {p.code} · {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {!isOilCrab && (
+            <div className="flex items-center justify-between gap-2 text-[10px]">
+              <span style={{ color: 'var(--text-muted)' }}>起始阶段</span>
+              <select
+                aria-label="起始阶段"
+                value={Math.min(effective.startingPhaseIndex, catalog.phases.length - 1)}
+                onChange={(e) => {
+                  setBossStartingPhase({
+                    bossId,
+                    difficulty,
+                    startingPhaseIndex: Number(e.target.value),
+                  })
+                  setTransitionError(null)
+                }}
+                className="rounded border px-1.5 py-0.5 text-[10px]"
+                style={{
+                  background: 'var(--bg-surface)',
+                  color: 'var(--text-primary)',
+                  borderColor: 'var(--border)',
+                }}
+              >
+                {catalog.phases.map((p) => (
+                  <option key={p.phaseIndex} value={p.phaseIndex}>
+                    {p.code} · {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* 已有单向转场完成帧 */}
-          {config.phaseTransitions.length > 0 && (
+          {effective.phaseTransitions.length > 0 && (
             <div className="space-y-1">
-              {config.phaseTransitions.map((tr) => {
+              {effective.phaseTransitions.map((tr) => {
                 const phaseDef = catalog.phases.find((p) => p.phaseIndex === tr.toPhaseIndex)
                 return (
                   <div
@@ -216,7 +271,28 @@ export function PhaseTargetPanel({
                         onChange={(e) => {
                           const f = Math.trunc(Number(e.target.value))
                           if (Number.isInteger(f) && f >= 0) {
-                            upsertPhaseTransition(tr.toPhaseIndex, f)
+                            const err = upsertBossPhaseTransition({
+                              bossId,
+                              difficulty,
+                              totalFrames,
+                              toPhaseIndex: tr.toPhaseIndex,
+                              completeFrame: f,
+                            })
+                            if (err) {
+                              setTransitionError(
+                                err.code === 'out_of_range'
+                                  ? `转场完成帧需在 0 — ${totalFrames} 范围内`
+                                  : err.code === 'transition_start_out_of_range'
+                                    ? err.durationFrames > 0
+                                      ? `已保留原转场时长 ${err.durationFrames}F，完成帧不能早于 ${err.minCompleteFrame}F（否则开始帧早于 0）`
+                                      : `转场完成帧必须晚于已设转场开始帧（≥ ${err.minCompleteFrame}F）`
+                                    : err.code === 'invalid_order'
+                                      ? err.detail
+                                      : '转场完成帧无效',
+                              )
+                            } else {
+                              setTransitionError(null)
+                            }
                           }
                         }}
                         className="w-16 rounded border px-1 py-px text-[10px] font-mono text-center"
@@ -229,7 +305,14 @@ export function PhaseTargetPanel({
                       <span className="text-[9px]" style={{ color: 'var(--text-muted)' }}>f</span>
                       <button
                         type="button"
-                        onClick={() => removePhaseTransition(tr.toPhaseIndex)}
+                        onClick={() => {
+                          removeBossPhaseTransition({
+                            bossId,
+                            difficulty,
+                            toPhaseIndex: tr.toPhaseIndex,
+                          })
+                          setTransitionError(null)
+                        }}
                         className="text-red-400 px-1"
                         title="移除转场"
                       >
@@ -276,12 +359,13 @@ export function PhaseTargetPanel({
             </div>
           )}
 
-          {transitionIssues.length > 0 && (
+          {(transitionError || transitionIssues.length > 0) && (
             <div
               role="alert"
               className="rounded px-1.5 py-1 text-[10px]"
               style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
             >
+              {transitionError && <div>{transitionError}</div>}
               {transitionIssues.map((i, idx) => (
                 <div key={idx}>{i.message}</div>
               ))}

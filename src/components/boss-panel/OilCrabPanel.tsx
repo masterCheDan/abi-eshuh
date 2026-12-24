@@ -21,6 +21,10 @@ import {
   type OilCrabBreakPart,
   type OilCrabWindowKind,
 } from '../../stores/useOilCrabStore'
+import {
+  resetOilCrabDifficultySynced,
+  setOilCrabPhaseTimingSynced,
+} from '../../stores/phaseTransitions'
 import { formatFramesToTime, parseTimeInputToFrames } from '../timeline/bossMechanicsModel'
 import { getCrabPartArmor, getOilCrabI18n } from './oilCrabI18n'
 
@@ -47,7 +51,6 @@ export function OilCrabPanel({ difficulty, totalFrames }: OilCrabPanelProps) {
   const revision = useOilCrabStore((s) => s.revision)
   const byDifficulty = useOilCrabStore((s) => s.byDifficulty)
   const getConfig = useOilCrabStore((s) => s.getConfig)
-  const setPhaseTiming = useOilCrabStore((s) => s.setPhaseTiming)
   const setBrokenPart = useOilCrabStore((s) => s.setBrokenPart)
   const addWindow = useOilCrabStore((s) => s.addWindow)
   const removeWindow = useOilCrabStore((s) => s.removeWindow)
@@ -55,7 +58,6 @@ export function OilCrabPanel({ difficulty, totalFrames }: OilCrabPanelProps) {
   const removeTarget = useOilCrabStore((s) => s.removeTarget)
   const upsertDrum = useOilCrabStore((s) => s.upsertDrum)
   const removeDrum = useOilCrabStore((s) => s.removeDrum)
-  const resetDifficulty = useOilCrabStore((s) => s.resetDifficulty)
 
   const slots = useSquadStore((s) => s.config.slots)
   const occupiedStudents = useMemo(
@@ -112,7 +114,7 @@ export function OilCrabPanel({ difficulty, totalFrames }: OilCrabPanelProps) {
     const transTrim = transInput.trim()
     const p2Trim = p2Input.trim()
     if (!transTrim && !p2Trim) {
-      setPhaseTiming(difficulty, undefined, undefined)
+      setOilCrabPhaseTimingSynced(difficulty, undefined, undefined)
       setPhaseError(null)
       return
     }
@@ -122,12 +124,19 @@ export function OilCrabPanel({ difficulty, totalFrames }: OilCrabPanelProps) {
       setPhaseError(copy.phaseSection.invalidTime)
       return
     }
+    if (
+      (transFrame != null && transFrame > totalFrames) ||
+      (p2Frame != null && p2Frame > totalFrames)
+    ) {
+      setPhaseError(copy.phaseSection.invalidTime)
+      return
+    }
     if (transFrame != null && p2Frame != null && p2Frame <= transFrame) {
       setPhaseError(copy.phaseSection.invalidOrder)
       return
     }
     setPhaseError(null)
-    setPhaseTiming(difficulty, p2Frame ?? undefined, transFrame ?? undefined)
+    setOilCrabPhaseTimingSynced(difficulty, p2Frame ?? undefined, transFrame ?? undefined)
     setTransDraft(null)
     setP2Draft(null)
   }
@@ -240,7 +249,7 @@ export function OilCrabPanel({ difficulty, totalFrames }: OilCrabPanelProps) {
           <button
             type="button"
             onClick={() => {
-              if (window.confirm(copy.resetConfirm)) resetDifficulty(difficulty)
+              if (window.confirm(copy.resetConfirm)) resetOilCrabDifficultySynced(difficulty)
             }}
             className="text-[10px] px-1.5 py-0.5 rounded border hover:opacity-85"
             style={{
@@ -393,7 +402,7 @@ export function OilCrabPanel({ difficulty, totalFrames }: OilCrabPanelProps) {
                   <button
                     type="button"
                     onClick={() => {
-                      setPhaseTiming(difficulty, undefined, undefined)
+                      setOilCrabPhaseTimingSynced(difficulty, undefined, undefined)
                       setTransDraft(null)
                       setP2Draft(null)
                       setPhaseError(null)

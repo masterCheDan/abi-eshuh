@@ -6,6 +6,8 @@ import { useSquadStore } from '../../stores/useSquadStore'
 import { useDamageStore } from '../../stores/useDamageStore'
 import { useUiStore } from '../../stores/useUiStore'
 import { OIL_CRAB_BOSS_ID, useOilCrabStore } from '../../stores/useOilCrabStore'
+import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
+import { getEffectivePhaseTransitions, isMultiPhaseBoss } from '../../stores/phaseTransitions'
 import { resolveDamageFrameWindow } from '../../engine/system/damageSummary'
 import { rules } from '../../domain/rules/GameRules'
 import { scheduleNsBlocks } from '../../utils/nsSchedule'
@@ -18,18 +20,19 @@ import { CostTrack } from './CostTrack'
 import { BossTrack } from './BossTrack'
 import { BossMechanicsOverlay } from './BossMechanicsOverlay'
 import { BossMechanicsPopover } from './BossMechanicsPopover'
+import { PhaseTransitionDialog } from './PhaseTransitionDialog'
 import { getBossMechanicsI18n } from './bossMechanicsI18n'
 import {
-  clearBossCalibration,
+  clearSpecialStateCalibrations,
+  formatFramesToTime,
   getBossCalibration,
   loadBossMechanicsVisible,
-  removePhaseTransitionCalibration,
   removeSpecialStateCalibration,
   resolveBossMechanicsLayer,
   saveBossMechanicsVisible,
-  upsertPhaseTransitionCalibration,
   upsertSpecialStateCalibration,
   type BossDifficultyCalibration,
+  type PlanPhaseTransitionState,
 } from './bossMechanicsModel'
 import { buildOilCrabTimelineVisuals } from './oilCrabTimeline'
 import { SimulationErrorPanel } from './SimulationErrorPanel'
@@ -66,12 +69,13 @@ export function Timeline() {
   const [highlightedFrame, setHighlightedFrame] = useState<number | null>(null)
   const [showBossMechanics, setShowBossMechanics] = useState<boolean>(() => loadBossMechanicsVisible())
   const [showBossCalibration, setShowBossCalibration] = useState(false)
+  const [showPhaseTransitions, setShowPhaseTransitions] = useState(false)
   const [calibrationRevision, setCalibrationRevision] = useState(0)
 
+  const mtConfig = useMultiTargetStore((s) => s.config)
   const oilCrabRevision = useOilCrabStore((s) => s.revision)
   const oilCrabByDifficulty = useOilCrabStore((s) => s.byDifficulty)
   const getOilCrabConfig = useOilCrabStore((s) => s.getConfig)
-  const syncOilCrabFromBoss = useOilCrabStore((s) => s.syncFromBossCalibration)
 
   const handleJumpToFrame = (frame: number) => {
     setHighlightedFrame(frame)
@@ -114,13 +118,48 @@ export function Timeline() {
     [activeLanes],
   )
 
-  const oilCrabVisuals = useMemo(() => {
+  const oilCrabConfig = useMemo(() => {
     void oilCrabRevision
     void oilCrabByDifficulty
     if (selectedBoss?.Id !== OIL_CRAB_BOSS_ID) return null
-    const cfg = getOilCrabConfig(selectedDifficulty)
-    return buildOilCrabTimelineVisuals(cfg, totalFrames, locale, studentNameMap)
-  }, [selectedBoss, selectedDifficulty, totalFrames, locale, studentNameMap, oilCrabRevision, oilCrabByDifficulty, getOilCrabConfig])
+    return getOilCrabConfig(selectedDifficulty)
+  }, [selectedBoss, selectedDifficulty, oilCrabRevision, oilCrabByDifficulty, getOilCrabConfig])
+
+  const isMultiPhase = useMemo(
+    () => (selectedBoss ? isMultiPhaseBoss(selectedBoss.Id, selectedDifficulty) : false),
+    [selectedBoss, selectedDifficulty],
+  )
+
+  const effectivePhaseState = useMemo(
+    () => (selectedBoss ? getEffectivePhaseTransitions(selectedBoss.Id, selectedDifficulty, mtConfig, oilCrabConfig) : null),
+    [selectedBoss, selectedDifficulty, mtConfig, oilCrabConfig],
+  )
+
+  const planPhaseState: PlanPhaseTransitionState | null = useMemo(() => {
+    if (!selectedBoss || !effectivePhaseState) return null
+    return {
+      startingPhaseIndex: effectivePhaseState.startingPhaseIndex,
+      transitions: effectivePhaseState.phaseTransitions.map((tr) => {
+        const durationFrames =
+          selectedBoss.Id === OIL_CRAB_BOSS_ID &&
+          tr.toPhaseIndex === 1 &&
+          effectivePhaseState.oilCrabTransitionStart !== undefined &&
+          tr.completeFrame > effectivePhaseState.oilCrabTransitionStart
+            ? tr.completeFrame - effectivePhaseState.oilCrabTransitionStart
+            : 0
+        return {
+          toPhaseIndex: tr.toPhaseIndex,
+          completeFrame: tr.completeFrame,
+          ...(durationFrames > 0 ? { durationFrames } : {}),
+        }
+      }),
+    }
+  }, [selectedBoss, effectivePhaseState])
+
+  const oilCrabVisuals = useMemo(() => {
+    if (!oilCrabConfig) return null
+    return buildOilCrabTimelineVisuals(oilCrabConfig, totalFrames, locale, studentNameMap)
+  }, [oilCrabConfig, totalFrames, locale, studentNameMap])
 
   const bossMechanicsModel = useMemo(() => {
     const base = resolveBossMechanicsLayer({
@@ -129,13 +168,19 @@ export function Timeline() {
       totalFrames,
       locale,
       calibration: bossCalibration,
+      planPhaseState,
     })
     if (!base || !oilCrabVisuals || oilCrabVisuals.windowStates.length === 0) return base
     const mergedStates = [...base.specialStates, ...oilCrabVisuals.windowStates].sort(
       (a, b) => a.startFrame - b.startFrame || a.endFrame - b.endFrame,
     )
     return { ...base, specialStates: mergedStates }
-  }, [selectedBoss, selectedDifficulty, totalFrames, locale, bossCalibration, oilCrabVisuals])
+  }, [selectedBoss, selectedDifficulty, totalFrames, locale, bossCalibration, planPhaseState, oilCrabVisuals])
+
+  const p2Transition = effectivePhaseState?.phaseTransitions.find((tr) => tr.toPhaseIndex === 1)
+    ?? effectivePhaseState?.phaseTransitions[0]
+    ?? null
+  const manualSpecialStateCount = bossCalibration?.specialStates.length ?? 0
 
   const toggleBossMechanics = () => {
     setShowBossMechanics((prev) => {
@@ -272,6 +317,33 @@ export function Timeline() {
             </button>
             {selectedBoss && (
               <>
+                {isMultiPhase && (
+                  <button
+                    type="button"
+                    data-testid="timeline-adjust-transitions-btn"
+                    data-active={showPhaseTransitions || Boolean(p2Transition)}
+                    onClick={() => setShowPhaseTransitions(true)}
+                    className="ba-layer-pill"
+                    title={bossCopy.adjustTransitionsBtnTitle}
+                  >
+                    <span>{bossCopy.adjustTransitionsBtn}</span>
+                    {p2Transition ? (
+                      <span
+                        className="text-[9px] px-1.5 py-px rounded-full font-mono font-semibold"
+                        style={{ background: 'var(--bg-surface)', color: 'var(--accent)' }}
+                      >
+                        P{p2Transition.toPhaseIndex + 1} {formatFramesToTime(p2Transition.completeFrame)}
+                      </span>
+                    ) : effectivePhaseState && effectivePhaseState.startingPhaseIndex > 0 ? (
+                      <span
+                        className="text-[9px] px-1.5 py-px rounded-full font-mono font-semibold"
+                        style={{ background: 'var(--bg-surface)', color: 'var(--accent)' }}
+                      >
+                        {bossCopy.adjustTransitionsStartBadge(effectivePhaseState.startingPhaseIndex)}
+                      </span>
+                    ) : null}
+                  </button>
+                )}
                 <button
                   type="button"
                   data-active={showBossMechanics}
@@ -289,12 +361,12 @@ export function Timeline() {
                   title={bossCopy.calibrateBtnTitle}
                 >
                   {bossCopy.calibrateBtn}
-                  {bossMechanicsModel && bossMechanicsModel.uncalibratedPhaseCount > 0 && (
+                  {manualSpecialStateCount > 0 && (
                     <span
                       className="text-[9px] px-1 rounded-full font-mono"
-                      style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}
+                      style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
                     >
-                      {bossMechanicsModel.uncalibratedPhaseCount}
+                      {manualSpecialStateCount}
                     </span>
                   )}
                 </button>
@@ -409,6 +481,7 @@ export function Timeline() {
             mechanicsModel={bossMechanicsModel}
             showMechanics={showBossMechanics}
             onOpenCalibration={() => setShowBossCalibration(true)}
+            onOpenPhaseTransitions={isMultiPhase ? () => setShowPhaseTransitions(true) : undefined}
             oilCrabMarkers={oilCrabVisuals?.markers}
           />
 
@@ -472,16 +545,8 @@ export function Timeline() {
           totalFrames={totalFrames}
           model={bossMechanicsModel}
           calibration={bossCalibration}
-          onSaveTransition={(transition) => {
-            upsertPhaseTransitionCalibration(selectedBoss.Id, selectedDifficulty, transition)
-            setCalibrationRevision((r) => r + 1)
-            if (selectedBoss.Id === OIL_CRAB_BOSS_ID) syncOilCrabFromBoss(selectedDifficulty)
-          }}
-          onRemoveTransition={(phaseIndex) => {
-            removePhaseTransitionCalibration(selectedBoss.Id, selectedDifficulty, phaseIndex)
-            setCalibrationRevision((r) => r + 1)
-            if (selectedBoss.Id === OIL_CRAB_BOSS_ID) syncOilCrabFromBoss(selectedDifficulty)
-          }}
+          isMultiPhase={isMultiPhase}
+          onOpenPhaseTransitions={isMultiPhase ? () => setShowPhaseTransitions(true) : undefined}
           onSaveSpecialState={(state) => {
             upsertSpecialStateCalibration(selectedBoss.Id, selectedDifficulty, state)
             setCalibrationRevision((r) => r + 1)
@@ -491,11 +556,20 @@ export function Timeline() {
             setCalibrationRevision((r) => r + 1)
           }}
           onResetAll={() => {
-            clearBossCalibration(selectedBoss.Id, selectedDifficulty)
+            clearSpecialStateCalibrations(selectedBoss.Id, selectedDifficulty)
             setCalibrationRevision((r) => r + 1)
-            if (selectedBoss.Id === OIL_CRAB_BOSS_ID) syncOilCrabFromBoss(selectedDifficulty)
           }}
           onClose={() => setShowBossCalibration(false)}
+        />
+      )}
+
+      {showPhaseTransitions && selectedBoss && isMultiPhase && (
+        <PhaseTransitionDialog
+          key={`pt-${selectedBoss.Id}:${selectedDifficulty}`}
+          boss={selectedBoss}
+          difficulty={selectedDifficulty}
+          totalFrames={totalFrames}
+          onClose={() => setShowPhaseTransitions(false)}
         />
       )}
     </div>

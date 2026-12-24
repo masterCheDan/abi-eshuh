@@ -12,7 +12,6 @@ import { useI18n } from '../../i18n'
 import { useThemeStore } from '../../stores/useThemeStore'
 import { getBossMechanicsI18n } from './bossMechanicsI18n'
 import {
-  FPS,
   formatFramesToTime,
   getPhaseThemeStyle,
   getSpecialStateThemeStyle,
@@ -20,7 +19,6 @@ import {
   type BossDifficultyCalibration,
   type BossMechanicsLayerModel,
   type CalibratedSpecialState,
-  type CalibratedTransition,
 } from './bossMechanicsModel'
 
 interface BossMechanicsPopoverProps {
@@ -29,8 +27,8 @@ interface BossMechanicsPopoverProps {
   totalFrames: number
   model: BossMechanicsLayerModel
   calibration: BossDifficultyCalibration | null
-  onSaveTransition: (transition: CalibratedTransition) => void
-  onRemoveTransition: (phaseIndex: number) => void
+  isMultiPhase?: boolean
+  onOpenPhaseTransitions?: () => void
   onSaveSpecialState: (state: CalibratedSpecialState) => void
   onRemoveSpecialState: (stateId: string) => void
   onResetAll: () => void
@@ -60,8 +58,8 @@ export function BossMechanicsPopover({
   totalFrames,
   model,
   calibration,
-  onSaveTransition,
-  onRemoveTransition,
+  isMultiPhase = false,
+  onOpenPhaseTransitions,
   onSaveSpecialState,
   onRemoveSpecialState,
   onResetAll,
@@ -72,22 +70,6 @@ export function BossMechanicsPopover({
   const copy = useMemo(() => getBossMechanicsI18n(locale), [locale])
   const difficultyLabel = t.difficulty[difficulty] ?? `Lv${difficulty}`
   const maxTimeText = formatFramesToTime(totalFrames)
-
-  // 每个阶段转场的草稿输入（key = phaseIndex）
-  const [phaseDrafts, setPhaseDrafts] = useState<Record<number, { start: string; durationSec: string }>>(() => {
-    const init: Record<number, { start: string; durationSec: string }> = {}
-    for (const slot of model.phaseSlots) {
-      if (slot.phaseIndex === 0) continue
-      init[slot.phaseIndex] = {
-        start: slot.startFrame != null ? formatFramesToTime(slot.startFrame) : '',
-        durationSec: slot.transitionDurationFrames > 0
-          ? String(Number((slot.transitionDurationFrames / FPS).toFixed(1)))
-          : '',
-      }
-    }
-    return init
-  })
-  const [phaseErrors, setPhaseErrors] = useState<Record<number, string>>({})
 
   // 新增特殊状态表单
   const defaultTemplate = model.templates[0]
@@ -120,50 +102,6 @@ export function BossMechanicsPopover({
     }
   }
 
-  const handleSavePhase = (phaseIndex: number) => {
-    const draft = phaseDrafts[phaseIndex] ?? { start: '', durationSec: '' }
-    const startFrame = parseTimeInputToFrames(draft.start)
-    if (startFrame == null) {
-      setPhaseErrors((prev) => ({ ...prev, [phaseIndex]: copy.validation.invalidTime }))
-      return
-    }
-    if (startFrame < 0 || startFrame > totalFrames) {
-      setPhaseErrors((prev) => ({ ...prev, [phaseIndex]: copy.validation.outOfRange(maxTimeText) }))
-      return
-    }
-
-    let durationFrames = 0
-    if (draft.durationSec.trim()) {
-      const sec = Number(draft.durationSec.trim())
-      if (!Number.isFinite(sec) || sec < 0) {
-        setPhaseErrors((prev) => ({ ...prev, [phaseIndex]: copy.validation.invalidTime }))
-        return
-      }
-      durationFrames = Math.round(sec * FPS)
-    }
-
-    setPhaseErrors((prev) => {
-      const next = { ...prev }
-      delete next[phaseIndex]
-      return next
-    })
-    onSaveTransition({
-      phaseIndex,
-      startFrame,
-      ...(durationFrames > 0 ? { durationFrames } : {}),
-    })
-  }
-
-  const handleClearPhase = (phaseIndex: number) => {
-    onRemoveTransition(phaseIndex)
-    setPhaseDrafts((prev) => ({ ...prev, [phaseIndex]: { start: '', durationSec: '' } }))
-    setPhaseErrors((prev) => {
-      const next = { ...prev }
-      delete next[phaseIndex]
-      return next
-    })
-  }
-
   const handleAddSpecialState = () => {
     const startFrame = parseTimeInputToFrames(stateStart)
     const endFrame = parseTimeInputToFrames(stateEnd)
@@ -193,8 +131,7 @@ export function BossMechanicsPopover({
     setStateEnd('')
   }
 
-  const hasAnyCalibration =
-    (calibration?.transitions.length ?? 0) > 0 || (calibration?.specialStates.length ?? 0) > 0
+  const hasAnyCalibration = (calibration?.specialStates.length ?? 0) > 0
 
   return (
     <div
@@ -245,169 +182,69 @@ export function BossMechanicsPopover({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-5">
-          {/* 1. 阶段与转场 */}
-          <section className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="ba-eyebrow">{copy.sections.phases}</h4>
-              <span className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
-                0:00 — {maxTimeText}
-              </span>
-            </div>
-
-            <div className="space-y-2">
-              {model.phaseSlots.map((slot) => {
-                const palette = getPhaseThemeStyle(slot.phaseIndex, theme)
-                const draft = phaseDrafts[slot.phaseIndex] ?? { start: '', durationSec: '' }
-                const err = phaseErrors[slot.phaseIndex]
-                const isFirst = slot.phaseIndex === 0
-
-                return (
-                  <div
-                    key={slot.phaseIndex}
-                    className="rounded-lg border p-2.5 space-y-2"
-                    style={{
-                      borderColor: 'var(--border)',
-                      background: 'var(--bg-control)',
+          {/* 1. 多阶段只读摘要 + 跳转至统一「调整转场」入口（消除重复矛盾编辑表单） */}
+          {isMultiPhase && (
+            <section
+              className="rounded-lg border p-3 space-y-2"
+              style={{ borderColor: 'var(--border)', background: 'var(--bg-control)' }}
+            >
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="min-w-0">
+                  <h4 className="ba-eyebrow">{copy.sections.phases}</h4>
+                  <p className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                    {copy.popoverPhaseHint}
+                  </p>
+                </div>
+                {onOpenPhaseTransitions && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose()
+                      onOpenPhaseTransitions()
                     }}
+                    className="ba-layer-pill text-xs shrink-0"
+                    data-active="true"
                   >
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
-                        <span
-                          className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded"
-                          style={{ background: palette.badgeBg, color: palette.badgeText }}
-                        >
-                          {copy.phaseBadge(slot.phaseIndex)}
-                        </span>
-                        <span className="text-xs font-medium truncate">{slot.name}</span>
-                        {slot.fromDb && (
-                          <span
-                            className="text-[9px] px-1.5 py-0.5 rounded border"
-                            style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}
-                          >
-                            {copy.fromDbTag}
-                          </span>
-                        )}
-                        <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          · {copy.triggerType[slot.triggerType]}
-                        </span>
-                      </div>
+                    {copy.popoverOpenTransitionsBtn}
+                  </button>
+                )}
+              </div>
 
-                      <div className="flex items-center gap-1.5 text-[10px]">
-                        {slot.maxHp != null && (
-                          <span className="font-mono" style={{ color: 'var(--text-muted)' }}>
-                            {copy.tooltip.hp} {slot.maxHp.toLocaleString()}
-                          </span>
-                        )}
-                        <span
-                          className="px-1.5 py-0.5 rounded-full font-medium"
-                          style={
-                            slot.source === 'missing'
-                              ? { background: 'var(--warn-soft)', color: 'var(--warn)' }
-                              : slot.source === 'manual'
-                                ? { background: 'var(--accent-soft)', color: 'var(--accent)' }
-                                : { background: 'var(--ok-soft)', color: 'var(--ok)' }
-                          }
-                        >
-                          {slot.source === 'missing'
-                            ? copy.uncalibratedTag
-                            : slot.source === 'manual'
-                              ? copy.manualTag
-                              : copy.autoDataTag}
-                        </span>
-                      </div>
-                    </div>
-
-                    {isFirst ? (
-                      <div className="text-[11px] font-mono" style={{ color: 'var(--text-secondary)' }}>
-                        {copy.phaseStartLabel}: 0:00 (0F)
-                      </div>
-                    ) : (
-                      <div className="space-y-1.5">
-                        {slot.source === 'missing' && (
-                          <div className="space-y-1">
-                            <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                              {copy.missingTimeNote}
-                            </p>
-                            {model.pendingPeriodicRules
-                              .filter((r) => r.anchorPhaseIndex === slot.phaseIndex)
-                              .map((r) => (
-                                <p key={r.ruleId} className="text-[10px]" style={{ color: 'var(--accent)' }}>
-                                  {copy.pendingRuleHint(r.skillId, r.note)}
-                                </p>
-                              ))}
-                          </div>
-                        )}
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <label className="flex items-center gap-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                            <span>{copy.phaseStartLabel}</span>
-                            <input
-                              type="text"
-                              value={draft.start}
-                              placeholder={copy.fields.timePlaceholder}
-                              onChange={(e) =>
-                                setPhaseDrafts((prev) => ({
-                                  ...prev,
-                                  [slot.phaseIndex]: { ...draft, start: e.target.value },
-                                }))
-                              }
-                              className="w-24 px-2 py-1 rounded border text-xs font-mono"
-                              style={{
-                                background: 'var(--bg-surface)',
-                                borderColor: 'var(--border)',
-                                color: 'var(--text-primary)',
-                              }}
-                            />
-                          </label>
-                          <label className="flex items-center gap-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                            <span>{copy.fields.transitionSec}</span>
-                            <input
-                              type="text"
-                              value={draft.durationSec}
-                              placeholder="0"
-                              onChange={(e) =>
-                                setPhaseDrafts((prev) => ({
-                                  ...prev,
-                                  [slot.phaseIndex]: { ...draft, durationSec: e.target.value },
-                                }))
-                              }
-                              className="w-14 px-2 py-1 rounded border text-xs font-mono"
-                              style={{
-                                background: 'var(--bg-surface)',
-                                borderColor: 'var(--border)',
-                                color: 'var(--text-primary)',
-                              }}
-                            />
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => handleSavePhase(slot.phaseIndex)}
-                            className="ba-layer-pill"
-                            data-active="true"
-                          >
-                            {copy.fields.apply}
-                          </button>
-                          {slot.source === 'manual' && (
-                            <button
-                              type="button"
-                              onClick={() => handleClearPhase(slot.phaseIndex)}
-                              className="ba-layer-pill"
-                            >
-                              {copy.fields.clear}
-                            </button>
-                          )}
-                        </div>
-                        {err && (
-                          <p className="text-[10px]" style={{ color: 'var(--danger)' }}>
-                            {err}
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          </section>
+              <div className="flex flex-wrap gap-1.5">
+                {model.phaseSlots.map((slot) => {
+                  const palette = getPhaseThemeStyle(slot.phaseIndex, theme)
+                  const completeFrame =
+                    slot.startFrame != null ? slot.startFrame + slot.transitionDurationFrames : null
+                  return (
+                    <span
+                      key={slot.phaseIndex}
+                      className="inline-flex items-center gap-1.5 text-[10px] px-2 py-0.5 rounded border font-mono"
+                      style={{
+                        borderColor: 'var(--border)',
+                        background: 'var(--bg-surface)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <span
+                        className="font-semibold px-1 rounded"
+                        style={{ background: palette.badgeBg, color: palette.badgeText }}
+                      >
+                        {copy.phaseBadge(slot.phaseIndex)}
+                      </span>
+                      <span className="font-sans" style={{ color: 'var(--text-primary)' }}>
+                        {slot.name}
+                      </span>
+                      <span>
+                        {completeFrame != null
+                          ? `${formatFramesToTime(completeFrame)} (${completeFrame}F)`
+                          : copy.uncalibratedTag}
+                      </span>
+                    </span>
+                  )
+                })}
+              </div>
+            </section>
+          )}
 
           {/* 2. 特殊状态条纹 */}
           <section className="space-y-2.5">
@@ -610,8 +447,6 @@ export function BossMechanicsPopover({
             onClick={() => {
               if (window.confirm(copy.resetConfirm)) {
                 onResetAll()
-                setPhaseDrafts({})
-                setPhaseErrors({})
               }
             }}
             className="ba-icon-btn text-xs"

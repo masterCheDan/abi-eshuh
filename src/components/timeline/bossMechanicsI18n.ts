@@ -8,16 +8,43 @@ import type { PhaseTriggerType, SpecialStateKind } from '../../data/bossMechanic
 export interface BossMechanicsI18nPack {
   layerToggle: string
   layerToggleTitle: string
+  adjustTransitionsBtn: string
+  adjustTransitionsBtnTitle: string
+  adjustTransitionsStartBadge: (phaseIndex: number) => string
   calibrateBtn: string
   calibrateBtnTitle: string
   popoverTitle: string
   popoverSubtitle: string
+  popoverPhaseHint: string
+  popoverOpenTransitionsBtn: string
   close: string
   resetAll: string
   resetConfirm: string
   noBossHint: string
   uncalibratedCount: (n: number) => string
   calibratedCount: (n: number) => string
+  transitionDialog: {
+    title: string
+    subtitle: string
+    completionNote: string
+    startingPhase: string
+    timeLabel: string
+    frameLabel: string
+    timePlaceholder: string
+    framePlaceholder: string
+    add: string
+    save: string
+    remove: string
+    unsetTag: string
+    setTag: string
+    currentSummary: (time: string, frame: number) => string
+    rangeHint: (maxTime: string, totalFrames: number) => string
+    invalidTime: string
+    invalidFrame: string
+    outOfRange: (maxTime: string, totalFrames: number) => string
+    invalidOrder: string
+    transitionStartOutOfRange: (minTime: string, minFrame: number, durationFrames: number) => string
+  }
   sections: {
     phases: string
     specialStates: string
@@ -71,16 +98,46 @@ export interface BossMechanicsI18nPack {
 const ZH: BossMechanicsI18nPack = {
   layerToggle: 'Boss 机制',
   layerToggleTitle: '开关 Boss 阶段底色、转场与特殊状态背景层',
+  adjustTransitionsBtn: '调整转场',
+  adjustTransitionsBtnTitle: '添加、修改或删除进入下一阶段的转场完成时间（与左栏、技能选敌与模拟同步）',
+  adjustTransitionsStartBadge: (phaseIndex) => `P${phaseIndex + 1} 起`,
   calibrateBtn: '标定',
-  calibrateBtnTitle: '手动标定缺失的 Boss 转场与特殊状态时点（按 Boss + 难度保存）',
-  popoverTitle: 'Boss 机制时点标定',
-  popoverSubtitle: '按当前 Boss 与难度独立持久化；无确定时点绝不虚构',
+  calibrateBtnTitle: '手动标定 Boss 特殊状态条纹（如失衡、护盾、高压机制）',
+  popoverTitle: 'Boss 特殊状态标定',
+  popoverSubtitle: '按当前 Boss 与难度独立保存特殊状态条纹；阶段转场请使用「调整转场」',
+  popoverPhaseHint: '阶段转场已统一至当前方案，点击右侧按钮直接编辑',
+  popoverOpenTransitionsBtn: '调整转场',
   close: '关闭',
-  resetAll: '清空当前标定',
-  resetConfirm: '确定清空当前 Boss 与难度的全部手动标定吗？',
+  resetAll: '清空特殊状态',
+  resetConfirm: '确定清空当前 Boss 与难度的全部手动特殊状态标定吗？',
   noBossHint: '请先在左侧面板选择 Boss',
   uncalibratedCount: (n) => `${n} 项待标定`,
   calibratedCount: (n) => `已标定 ${n} 项`,
+  transitionDialog: {
+    title: '调整转场时机',
+    subtitle: '设置进入下一阶段的完成时间（30fps），与左栏、时间轴、选敌与模拟保持同一方案数据',
+    completionNote: '提示：填写的是进入下一阶段的转场完成时间；转场完成同帧（帧 ≥ 完成帧）即进入新阶段。',
+    startingPhase: '起始阶段',
+    timeLabel: '分:秒 / 秒',
+    frameLabel: '精确帧 (30fps)',
+    timePlaceholder: '0:30 或 30',
+    framePlaceholder: '如 900',
+    add: '添加',
+    save: '保存',
+    remove: '删除',
+    unsetTag: '未设',
+    setTag: '已设',
+    currentSummary: (time, frame) => `${time} (${frame}F)`,
+    rangeHint: (maxTime, totalFrames) => `范围 0:00 — ${maxTime}（0 — ${totalFrames}F）`,
+    invalidTime: '请输入有效时间（如 0:30、30、30.5 或 900f）',
+    invalidFrame: '精确帧必须为非负整数',
+    outOfRange: (maxTime, totalFrames) => `转场完成时间需在 0:00 — ${maxTime}（0 — ${totalFrames}F）范围内`,
+    invalidOrder: '多段转场必须按阶段与时间严格递增',
+    transitionStartOutOfRange: (minTime, minFrame, durationFrames) =>
+      durationFrames > 0
+        ? `已保留原转场时长 ${durationFrames}F，完成时间不能早于 ${minTime}（${minFrame}F），否则转场开始将早于 0:00`
+        : `转场完成时间必须晚于已设转场开始时间（≥ ${minTime} / ${minFrame}F）`,
+  },
   sections: {
     phases: '阶段与转场',
     specialStates: '特殊状态条纹',
@@ -146,16 +203,46 @@ const ZH: BossMechanicsI18nPack = {
 const EN: BossMechanicsI18nPack = {
   layerToggle: 'Boss Layer',
   layerToggleTitle: 'Toggle Boss phase tint, transition, and special state background layer',
+  adjustTransitionsBtn: 'Phase Transitions',
+  adjustTransitionsBtnTitle: 'Add, edit, or delete phase transition completion times (synced across sidebar, targeting, and simulation)',
+  adjustTransitionsStartBadge: (phaseIndex) => `From P${phaseIndex + 1}`,
   calibrateBtn: 'Calibrate',
-  calibrateBtnTitle: 'Manually calibrate missing Boss transition and special state timestamps (saved per Boss + difficulty)',
-  popoverTitle: 'Boss Mechanics Calibration',
-  popoverSubtitle: 'Saved per Boss & difficulty; missing timestamps are never fabricated',
+  calibrateBtnTitle: 'Manually calibrate Boss special state stripes (Groggy, Shield, Hazard, etc.)',
+  popoverTitle: 'Boss Special State Calibration',
+  popoverSubtitle: 'Saved per Boss & difficulty for special state stripes; edit phase transitions via Phase Transitions',
+  popoverPhaseHint: 'Phase transitions are unified in the active plan',
+  popoverOpenTransitionsBtn: 'Phase Transitions',
   close: 'Close',
-  resetAll: 'Reset Current',
-  resetConfirm: 'Clear all manual calibrations for this Boss and difficulty?',
+  resetAll: 'Clear Special States',
+  resetConfirm: 'Clear all manual special state calibrations for this Boss and difficulty?',
   noBossHint: 'Select a Boss in the left panel first',
   uncalibratedCount: (n) => `${n} uncalibrated`,
   calibratedCount: (n) => `${n} calibrated`,
+  transitionDialog: {
+    title: 'Adjust Phase Transitions',
+    subtitle: 'Set completion time for entering the next phase (30fps), unified across sidebar, timeline, targeting, and simulation',
+    completionNote: 'Note: Enter the completion time of entering the next phase. Casts at frame ≥ completion frame enter the new phase.',
+    startingPhase: 'Starting Phase',
+    timeLabel: 'm:ss / sec',
+    frameLabel: 'Exact Frame (30fps)',
+    timePlaceholder: '0:30 or 30',
+    framePlaceholder: 'e.g. 900',
+    add: 'Add',
+    save: 'Save',
+    remove: 'Delete',
+    unsetTag: 'Unset',
+    setTag: 'Set',
+    currentSummary: (time, frame) => `${time} (${frame}F)`,
+    rangeHint: (maxTime, totalFrames) => `Range 0:00 — ${maxTime} (0 — ${totalFrames}F)`,
+    invalidTime: 'Enter a valid time (e.g. 0:30, 30, 30.5, or 900f)',
+    invalidFrame: 'Exact frame must be a non-negative integer',
+    outOfRange: (maxTime, totalFrames) => `Must be within 0:00 — ${maxTime} (0 — ${totalFrames}F)`,
+    invalidOrder: 'Transitions must be strictly increasing in phase and time',
+    transitionStartOutOfRange: (minTime, minFrame, durationFrames) =>
+      durationFrames > 0
+        ? `Preserving existing ${durationFrames}F transition duration requires completion time ≥ ${minTime} (${minFrame}F) so start stays ≥ 0:00`
+        : `Completion time must be after existing transition start (≥ ${minTime} / ${minFrame}F)`,
+  },
   sections: {
     phases: 'Phases & Transitions',
     specialStates: 'Special State Stripes',
@@ -221,16 +308,46 @@ const EN: BossMechanicsI18nPack = {
 const JA: BossMechanicsI18nPack = {
   layerToggle: 'ボス背景',
   layerToggleTitle: 'ボスのフェーズ背景色・移行・特殊状態ストライプを表示/非表示',
+  adjustTransitionsBtn: '移行調整',
+  adjustTransitionsBtnTitle: '次フェーズ移行完了時刻を追加・変更・削除（左パネル・ターゲット選択・計算と同期）',
+  adjustTransitionsStartBadge: (phaseIndex) => `P${phaseIndex + 1}〜`,
   calibrateBtn: '較正',
-  calibrateBtnTitle: '未設定のフェーズ移行・特殊状態時刻を手動較正（ボス＋難易度ごとに保存）',
-  popoverTitle: 'ボスギミック時刻の較正',
-  popoverSubtitle: 'ボスと難易度ごとに保存されます。不確定な時刻は自動補完しません',
+  calibrateBtnTitle: 'ボスの特殊状態ストライプ（グロッキー・シールド等）を手動較正',
+  popoverTitle: 'ボス特殊状態の較正',
+  popoverSubtitle: '特殊状態ストライプをボス＋難易度ごとに保存。フェーズ移行は「移行調整」で編集します',
+  popoverPhaseHint: 'フェーズ移行は編成データに統一されています',
+  popoverOpenTransitionsBtn: '移行調整',
   close: '閉じる',
-  resetAll: '較正をリセット',
-  resetConfirm: '現在のボスと難易度の手動較正をすべて削除しますか？',
+  resetAll: '特殊状態をリセット',
+  resetConfirm: '現在のボスと難易度の特殊状態較正をすべて削除しますか？',
   noBossHint: '先に左パネルでボスを選択してください',
   uncalibratedCount: (n) => `未較正 ${n}件`,
   calibratedCount: (n) => `較正済 ${n}件`,
+  transitionDialog: {
+    title: 'フェーズ移行時刻の調整',
+    subtitle: '次フェーズへ移行完了する時刻（30fps）を設定。左パネル・タイムライン・選択・計算と同期します',
+    completionNote: '注意：次フェーズへの移行完了時刻を入力します。完了フレーム以降（フレーム ≥ 完了フレーム）が新フェーズです。',
+    startingPhase: '開始フェーズ',
+    timeLabel: '分:秒 / 秒',
+    frameLabel: 'フレーム (30fps)',
+    timePlaceholder: '0:30 または 30',
+    framePlaceholder: '例 900',
+    add: '追加',
+    save: '保存',
+    remove: '削除',
+    unsetTag: '未設定',
+    setTag: '設定済',
+    currentSummary: (time, frame) => `${time} (${frame}F)`,
+    rangeHint: (maxTime, totalFrames) => `範囲 0:00 — ${maxTime}（0 — ${totalFrames}F）`,
+    invalidTime: '有効な時刻を入力してください（例: 0:30 / 30 / 30.5 / 900f）',
+    invalidFrame: 'フレームは0以上の整数で入力してください',
+    outOfRange: (maxTime, totalFrames) => `0:00 — ${maxTime}（0 — ${totalFrames}F）の範囲で入力してください`,
+    invalidOrder: '移行時刻はフェーズ順に厳密に増加させてください',
+    transitionStartOutOfRange: (minTime, minFrame, durationFrames) =>
+      durationFrames > 0
+        ? `既存の移行時間 ${durationFrames}F を維持するため、完了時刻は ${minTime}（${minFrame}F）以上にしてください`
+        : `完了時刻は既存の移行開始時刻より後（${minTime} / ${minFrame}F 以上）にしてください`,
+  },
   sections: {
     phases: 'フェーズと移行',
     specialStates: '特殊状態ストライプ',

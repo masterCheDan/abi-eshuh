@@ -242,6 +242,18 @@ export const useTimelineStore = create<TimelineStore>((set) => ({
             next.crabTarget = undefined
             skillChanged = true
           }
+          if (bossId === 14 && next.crabTarget !== undefined) {
+            const phase = resolvePhaseAtFrame(startingPhaseIndex, phaseTransitions, next.startFrame)
+            const crabPartInvalidInPhase =
+              (phase === 0 && next.crabTarget === 'steel') ||
+              (phase === 1 && (next.crabTarget === 'left' || next.crabTarget === 'right' || next.crabTarget === 'ship'))
+            if (crabPartInvalidInPhase) {
+              next.crabTarget = undefined
+              next.targetSelectionStatus = 'pending_selection'
+              next.targetSelectionReason = '切换战斗/难度或调整转场后原目标已失效，请点击重选目标'
+              skillChanged = true
+            }
+          }
           if (next.targetGroups && next.targetGroups.length > 0) {
             if (bossId <= 0 || bossId === 14) {
               next.targetGroups = undefined
@@ -266,7 +278,7 @@ export const useTimelineStore = create<TimelineStore>((set) => ({
                 next.targetGroups = undefined
                 next.shotSplashIndices = undefined
                 next.targetSelectionStatus = 'pending_selection'
-                next.targetSelectionReason = '切换战斗/难度后原目标已失效，请点击重选目标'
+                next.targetSelectionReason = '切换战斗/难度或调整转场后原目标已失效，请点击重选目标'
                 skillChanged = true
               }
             }

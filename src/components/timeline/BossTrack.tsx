@@ -39,6 +39,8 @@ interface BossTrackProps {
   showMechanics?: boolean
   /** 打开手动标定弹窗 */
   onOpenCalibration?: () => void
+  /** 打开阶段转场调整弹窗（多阶段战斗） */
+  onOpenPhaseTransitions?: () => void
   /** Boss 14 油桶蟹轨道标记 */
   oilCrabMarkers?: OilCrabTimelineMarker[]
 }
@@ -72,6 +74,7 @@ export function BossTrack({
   mechanicsModel,
   showMechanics = true,
   onOpenCalibration,
+  onOpenPhaseTransitions,
   oilCrabMarkers,
 }: BossTrackProps) {
   const { locale, t } = useI18n()
@@ -96,8 +99,8 @@ export function BossTrack({
       : ''
   const transitionStyle = getTransitionThemeStyle(theme)
 
-  const uncalibratedCount = mechanicsModel?.uncalibratedPhaseCount ?? 0
-  const calibratedCount = mechanicsModel?.calibratedCount ?? 0
+  const phaseClickHandler = onOpenPhaseTransitions ?? onOpenCalibration
+  const manualSpecialCount = mechanicsModel?.specialStates.filter((st) => st.source === 'manual').length ?? 0
 
   return (
     <div className="flex border-b" style={{ height: trackHeight, borderColor: 'var(--border)' }}>
@@ -117,16 +120,8 @@ export function BossTrack({
             aria-label={copy.calibrateBtn}
             className="shrink-0 px-1 py-0.5 rounded text-[9px] font-medium border transition-colors hover:border-[var(--accent)]"
             style={{
-              background: uncalibratedCount > 0
-                ? 'var(--warn-soft)'
-                : calibratedCount > 0
-                  ? 'var(--accent-soft)'
-                  : 'var(--bg-control)',
-              color: uncalibratedCount > 0
-                ? 'var(--warn)'
-                : calibratedCount > 0
-                  ? 'var(--accent)'
-                  : 'var(--text-muted)',
+              background: manualSpecialCount > 0 ? 'var(--accent-soft)' : 'var(--bg-control)',
+              color: manualSpecialCount > 0 ? 'var(--accent)' : 'var(--text-muted)',
               borderColor: 'var(--border)',
             }}
           >
@@ -172,8 +167,8 @@ export function BossTrack({
                 <div
                   key={`track-phase-${phase.phaseIndex}-${phase.startFrame}`}
                   title={tooltipParts.join(' · ')}
-                  onClick={onOpenCalibration}
-                  className={`absolute top-0 bottom-0 flex items-start px-1.5 pt-1 select-none overflow-hidden ${onOpenCalibration ? 'cursor-pointer' : ''}`}
+                  onClick={phaseClickHandler}
+                  className={`absolute top-0 bottom-0 flex items-start px-1.5 pt-1 select-none overflow-hidden ${phaseClickHandler ? 'cursor-pointer' : ''}`}
                   style={{
                     left: leftPx,
                     width: widthPx,
@@ -224,8 +219,8 @@ export function BossTrack({
                 <div
                   key={`track-trans-${trans.fromPhaseIndex}-${trans.toPhaseIndex}-${trans.startFrame}`}
                   title={title}
-                  onClick={onOpenCalibration}
-                  className={`absolute top-0 bottom-0 z-[2] ${onOpenCalibration ? 'cursor-pointer' : ''}`}
+                  onClick={phaseClickHandler}
+                  className={`absolute top-0 bottom-0 z-[2] ${phaseClickHandler ? 'cursor-pointer' : ''}`}
                   style={
                     isSpan
                       ? {

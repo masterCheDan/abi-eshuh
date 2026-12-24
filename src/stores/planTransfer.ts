@@ -31,16 +31,30 @@ export function applyPreparedPlanToStores(
     boss.selectArmorType(plan.env.armorType as Parameters<typeof boss.selectArmorType>[0])
     boss.selectTerrain((['Street', 'Outdoor', 'Indoor'] as const)[plan.env.terrain])
     const frameLimit = options && 'frameLimit' in options ? (options.frameLimit ?? null) : plan.env.maxFrame
+    if (plan.env.bossId === OIL_CRAB_BOSS_ID) {
+      const p2FromCrab = plan.multiTarget.crabConfig?.p2Frame
+      const p2FromMt = plan.multiTarget.phaseTransitions.find((tr) => tr.toPhaseIndex === 1)?.completeFrame
+      const effectiveP2 = p2FromCrab ?? p2FromMt
+      const syncedMultiTarget = {
+        ...plan.multiTarget,
+        startingPhaseIndex: 0,
+        phaseTransitions: effectiveP2 !== undefined ? [{ toPhaseIndex: 1, completeFrame: effectiveP2 }] : [],
+      }
+      const syncedCrabConfig =
+        effectiveP2 !== undefined && p2FromCrab === undefined
+          ? { ...(plan.multiTarget.crabConfig ?? {}), p2Frame: effectiveP2 }
+          : plan.multiTarget.crabConfig
+      useMultiTargetStore.getState().replace(syncedMultiTarget, plan.warnings)
+      // Cross-device import: replace/clear local Oil Crab calibration so stale local state never leaks in
+      useOilCrabStore.getState().replaceDifficultyConfig(plan.env.difficulty, syncedCrabConfig)
+    } else {
+      useMultiTargetStore.getState().replace(plan.multiTarget, plan.warnings)
+    }
     useTimelineStore.getState().setTotalFrames(frameLimit)
     useTimelineStore.getState().replaceAllLanes(plan.lanes)
     useTimelineStore.getState().replaceSuggestions(options?.suggestions ? structuredClone(options.suggestions) : [])
     useNsSchedulingStore.getState().replaceConfig(plan.nsScheduling, plan.lanes.map(lane => lane.student?.Id ?? null))
     useDamageStore.getState().replace(plan.env.damage ?? defaultDamageConfig())
-    useMultiTargetStore.getState().replace(plan.multiTarget, plan.warnings)
-    if (plan.env.bossId === OIL_CRAB_BOSS_ID) {
-      // Cross-device import: replace/clear local Oil Crab calibration so stale local state never leaks in
-      useOilCrabStore.getState().replaceDifficultyConfig(plan.env.difficulty, plan.multiTarget.crabConfig)
-    }
   })
 }
 

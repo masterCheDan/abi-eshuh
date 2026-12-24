@@ -12,6 +12,8 @@ import type { CrabConfig } from '../domain/oilCrab'
 import {
   findTargetInPhase,
   getBossDifficultyCatalog,
+  resolvePhaseAtFrame,
+  validateTargetGroups,
   type PerCastTargetOverride,
   type PhaseTransitionEvent,
 } from '../domain/multiTarget'
@@ -153,6 +155,7 @@ interface MultiTargetStoreState {
   setPhaseDefaultFocus: (phaseIndex: number, targetId: string | undefined) => void
   upsertPerCastOverride: (override: PerCastTargetOverride) => void
   removePerCastOverride: (castId: string) => void
+  reconcilePerCastOverrides: (bossId: number, difficulty: number) => void
   pruneForCatalog: (bossId: number, difficulty: number) => void
   clearImportNotices: () => void
 }
@@ -250,6 +253,40 @@ export const useMultiTargetStore = create<MultiTargetStoreState>((set) => ({
         perCastOverrides: state.config.perCastOverrides.filter((ov) => ov.castId !== castId),
       },
     })),
+
+  reconcilePerCastOverrides: (bossId, difficulty) =>
+    set((state) => {
+      if (state.config.perCastOverrides.length === 0) return state
+      const catalog = getBossDifficultyCatalog(bossId, difficulty)
+      if (!catalog) {
+        return {
+          config: {
+            ...state.config,
+            perCastOverrides: [],
+          },
+        }
+      }
+      const next = state.config.perCastOverrides.filter((ov) => {
+        const expectedPhase = resolvePhaseAtFrame(
+          state.config.startingPhaseIndex,
+          state.config.phaseTransitions,
+          ov.frame,
+        )
+        if (ov.phaseIndex !== expectedPhase) return false
+        const check = validateTargetGroups(bossId, difficulty, expectedPhase, ov.groups, {
+          action: ov.action,
+          interaction: ov.interaction,
+        })
+        return check.valid
+      })
+      if (next.length === state.config.perCastOverrides.length) return state
+      return {
+        config: {
+          ...state.config,
+          perCastOverrides: next,
+        },
+      }
+    }),
 
   pruneForCatalog: (bossId, difficulty) =>
     set((state) => {

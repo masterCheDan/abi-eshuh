@@ -6,6 +6,7 @@
 
 import type { BossData, BossPhaseTarget } from '../../types/boss'
 import type { SupportedLocale } from '../../i18n'
+import { getBossDifficultyCatalog } from '../../domain/multiTarget'
 import {
   getBossMechanicsProfile,
   type BossMechanicsProfile,
@@ -137,12 +138,30 @@ export interface BossMechanicsLayerModel {
   calibratedCount: number
 }
 
+export interface PlanPhaseTransitionInput {
+  toPhaseIndex: number
+  completeFrame: number
+  /** Optional transition band duration (e.g. Oil Crab transitionStart -> p2Frame). */
+  durationFrames?: number
+}
+
+export interface PlanPhaseTransitionState {
+  startingPhaseIndex: number
+  transitions: readonly PlanPhaseTransitionInput[]
+}
+
 export interface ResolveBossMechanicsInput {
   boss: BossData | null
   difficulty: number
   totalFrames: number
   locale: SupportedLocale
   calibration?: BossDifficultyCalibration | null
+  /**
+   * Unified plan-level phase transitions (from `useMultiTargetStore` / `useOilCrabStore`).
+   * When provided, real phases are derived from `multiTarget` catalog (not raw `DifficultyStats.phases`),
+   * and phase transition timestamps come exclusively from this plan state rather than `calibration.transitions`.
+   */
+  planPhaseState?: PlanPhaseTransitionState | null
   /** 可选自定义裁剪窗口（默认 [0, totalFrames]） */
   clipWindow?: { startFrame: number; endFrame: number } | null
   /** 仅用于测试或扩展：覆盖内置 Boss 机制档案 */
@@ -155,14 +174,16 @@ export interface ResolveBossMechanicsInput {
 
 export function formatFramesToTime(frames: number): string {
   const safe = Math.max(0, Math.round(frames))
-  const totalSec = safe / FPS
-  const wholeSec = Math.floor(totalSec)
+  const wholeSec = Math.floor(safe / FPS)
+  const rem = safe % FPS
   const mins = Math.floor(wholeSec / 60)
   const secs = wholeSec % 60
-  const frac = totalSec - wholeSec
   const base = `${mins}:${String(secs).padStart(2, '0')}`
-  if (Math.abs(frac) < 0.01) return base
-  return `${base}.${Math.round(frac * 10)}`
+  if (rem === 0) return base
+  const fracStr = String(Math.round((rem * 100) / FPS))
+    .padStart(2, '0')
+    .replace(/0+$/, '')
+  return `${base}.${fracStr}`
 }
 
 /**
@@ -471,6 +492,28 @@ export function clearBossCalibration(
   }
 }
 
+/** 仅清空手动标定的特殊状态条纹，保留转场记录（避免误清油桶蟹 p2Frame） */
+export function clearSpecialStateCalibrations(
+  bossId: number,
+  difficulty: number,
+  storage: StorageLike | null = getDefaultStorage(),
+): void {
+  const store = loadCalibrationStore(storage)
+  const key = calibrationKey(bossId, difficulty)
+  const entry = store.entries[key]
+  if (!entry || entry.specialStates.length === 0) return
+  if (entry.transitions.length === 0) {
+    delete store.entries[key]
+  } else {
+    store.entries[key] = {
+      ...entry,
+      specialStates: [],
+      updatedAt: Date.now(),
+    }
+  }
+  saveCalibrationStore(store, storage)
+}
+
 export function loadBossMechanicsVisible(storage: StorageLike | null = getDefaultStorage()): boolean {
   if (!storage) return true
   try {
@@ -677,8 +720,101 @@ function clipSpan(
   }
 }
 
+function buildPlanCatalogPhaseSlots(
+  boss: BossData,
+  difficulty: number,
+  locale: SupportedLocale,
+  profile: BossMechanicsProfile | null,
+  planPhaseState: PlanPhaseTransitionState,
+): ResolvedPhaseSlot[] | null {
+  const catalog = getBossDifficultyCatalog(boss.Id, difficulty)
+  if (!catalog || catalog.phases.length === 0) return null
+
+  const diffStats = boss.DifficultyStats?.[difficulty] ?? null
+  const dbPhases: BossPhaseTarget[] =
+    diffStats?.phases && diffStats.phases.length > 1 && profile?.dbPhasesMode !== 'terrain_variants'
+      ? diffStats.phases
+      : []
+
+  const maxPhase = catalog.phases.length - 1
+  const safeStart = Math.max(0, Math.min(maxPhase, Math.trunc(planPhaseState.startingPhaseIndex)))
+  const trByPhase = new Map<number, PlanPhaseTransitionInput>()
+  for (const tr of planPhaseState.transitions) {
+    if (tr.toPhaseIndex > safeStart && tr.toPhaseIndex <= maxPhase) {
+      trByPhase.set(tr.toPhaseIndex, tr)
+    }
+  }
+
+  const slots: ResolvedPhaseSlot[] = []
+  for (const phaseDef of catalog.phases) {
+    const idx = phaseDef.phaseIndex
+    if (idx < safeStart) continue
+
+    const dbPhase = dbPhases[idx]
+    const known = profile?.knownPhases?.[idx]
+    const name = phaseDef.name || dbPhase?.name || known?.label[locale] || phaseDef.code
+    const maxHp = dbPhase?.maxHp ?? (idx === 0 && !known?.omitDbStats ? diffStats?.maxHp : undefined)
+    const defense = known?.fixedDefense ?? dbPhase?.defense ?? (idx === 0 && !known?.omitDbStats ? diffStats?.defense : undefined)
+    const groggyGauge = dbPhase?.groggyGauge ?? (idx === 0 && !known?.omitDbStats ? diffStats?.groggyGauge : undefined)
+    const fromDb = Boolean(dbPhase || (idx === 0 && diffStats))
+
+    if (idx === safeStart) {
+      slots.push({
+        phaseIndex: idx,
+        name,
+        fromDb,
+        triggerType: 'battle_start',
+        startFrame: 0,
+        transitionDurationFrames: 0,
+        source: 'data',
+        maxHp,
+        defense,
+        groggyGauge,
+      })
+      continue
+    }
+
+    const tr = trByPhase.get(idx)
+    if (tr) {
+      const durationFrames =
+        tr.durationFrames && tr.durationFrames > 0
+          ? Math.min(Math.round(tr.completeFrame), Math.round(tr.durationFrames))
+          : 0
+      const startFrame = Math.max(0, Math.round(tr.completeFrame) - durationFrames)
+      slots.push({
+        phaseIndex: idx,
+        name,
+        fromDb,
+        triggerType: known?.triggerType ?? 'hp_threshold',
+        startFrame,
+        transitionDurationFrames: durationFrames,
+        source: 'manual',
+        maxHp,
+        defense,
+        groggyGauge,
+      })
+      continue
+    }
+
+    slots.push({
+      phaseIndex: idx,
+      name,
+      fromDb,
+      triggerType: known?.triggerType ?? 'hp_threshold',
+      startFrame: null,
+      transitionDurationFrames: 0,
+      source: 'missing',
+      maxHp,
+      defense,
+      groggyGauge,
+    })
+  }
+
+  return slots
+}
+
 export function resolveBossMechanicsLayer(input: ResolveBossMechanicsInput): BossMechanicsLayerModel | null {
-  const { boss, difficulty, locale, calibration = null } = input
+  const { boss, difficulty, locale, calibration = null, planPhaseState = null } = input
   if (!boss) return null
 
   const totalFrames = Math.max(0, Math.round(input.totalFrames))
@@ -694,7 +830,9 @@ export function resolveBossMechanicsLayer(input: ResolveBossMechanicsInput): Bos
     : getBossMechanicsProfile(boss.Id)
   const diffStats = boss.DifficultyStats?.[difficulty] ?? null
 
-  const phaseSlots = buildPhaseSlots(boss, difficulty, locale, profile, calibration)
+  const phaseSlots =
+    (planPhaseState ? buildPlanCatalogPhaseSlots(boss, difficulty, locale, profile, planPhaseState) : null) ??
+    buildPhaseSlots(boss, difficulty, locale, profile, calibration)
 
   // 只对拥有可靠时间点或手动标定时间点的阶段生成底色带与转场；缺失时点绝不虚构
   const timedSlots = phaseSlots
@@ -906,7 +1044,9 @@ export function resolveBossMechanicsLayer(input: ResolveBossMechanicsInput): Bos
   specialStates.sort((a, b) => a.startFrame - b.startFrame || a.endFrame - b.endFrame)
 
   const uncalibratedPhaseCount = phaseSlots.filter((slot) => slot.source === 'missing').length
-  const calibratedCount = (calibration?.transitions.length ?? 0) + (calibration?.specialStates.length ?? 0)
+  const calibratedCount =
+    (planPhaseState ? planPhaseState.transitions.length : (calibration?.transitions.length ?? 0)) +
+    (calibration?.specialStates.length ?? 0)
 
   return {
     bossId: boss.Id,

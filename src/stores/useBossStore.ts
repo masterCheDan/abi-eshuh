@@ -8,6 +8,7 @@
 import { create } from 'zustand'
 import type { BossData, BossTerrain, BossArmorType } from '../types/boss'
 import { useMultiTargetStore } from './useMultiTargetStore'
+import { OIL_CRAB_BOSS_ID, useOilCrabStore } from './useOilCrabStore'
 import { useTimelineStore } from './useTimelineStore'
 
 /** 按 Boss.Id 查找（不依赖 JSON key 与 Id 一致） */
@@ -76,7 +77,14 @@ export const useBossStore = create<BossState>((set, get) => ({
         })
         if (id !== prevId) {
             useMultiTargetStore.getState().reset()
-            useTimelineStore.getState().reconcileTargetGroupsForBoss(id, get().selectedDifficulty, 0, [])
+            if (id === OIL_CRAB_BOSS_ID) {
+                const crabP2 = useOilCrabStore.getState().getConfig(get().selectedDifficulty).p2Frame
+                if (crabP2 !== undefined) {
+                    useMultiTargetStore.getState().setPhaseTransitions([{ toPhaseIndex: 1, completeFrame: crabP2 }])
+                }
+            }
+            const mt = useMultiTargetStore.getState().config
+            useTimelineStore.getState().reconcileTargetGroupsForBoss(id, get().selectedDifficulty, mt.startingPhaseIndex, mt.phaseTransitions)
         }
     },
 
@@ -85,6 +93,13 @@ export const useBossStore = create<BossState>((set, get) => ({
         const bossId = get().selectedBossId
         if (bossId > 0) {
             useMultiTargetStore.getState().pruneForCatalog(bossId, d)
+            if (bossId === OIL_CRAB_BOSS_ID) {
+                const crabP2 = useOilCrabStore.getState().getConfig(d).p2Frame
+                useMultiTargetStore.getState().setPhaseTransitions(
+                    crabP2 !== undefined ? [{ toPhaseIndex: 1, completeFrame: crabP2 }] : [],
+                )
+            }
+            useMultiTargetStore.getState().reconcilePerCastOverrides(bossId, d)
             const mt = useMultiTargetStore.getState().config
             useTimelineStore.getState().reconcileTargetGroupsForBoss(bossId, d, mt.startingPhaseIndex, mt.phaseTransitions)
         }

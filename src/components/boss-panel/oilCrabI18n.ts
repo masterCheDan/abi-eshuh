@@ -116,6 +116,7 @@ export interface OilCrabI18nPack {
     armorShort: Record<CrabArmor, string>
     partPhase: Record<CrabPart, string>
     invalidBadge: string
+    pendingReselectBadge: string
     clickToEdit: string
     editBtn: string
     blockedReasons: {
@@ -138,8 +139,8 @@ const ZH: OilCrabI18nPack = {
   armorLightParts: '轻甲：损坏的船体 / 钢铁蟹螯',
   defenseSummary: `基础防御：P1 全部位 ${OIL_CRAB_P1_BASE_DEFENSE} · P2 ${OIL_CRAB_P2_BASE_DEFENSE}（30fps）`,
   globalArmorIgnored: '14 号 Boss 采用按部位双装甲结算，全局护甲选择不覆盖部位装甲。',
-  localOnlyNotice: '独立按难度本地保存，不随分享码导入/导出，修改后立即重算。',
-  shareCodeNotice: '提示：油桶蟹（Boss 14）独立机制校准按难度保存在本地，不包含在分享码中。',
+  localOnlyNotice: '油桶蟹方案配置（P2、破坏、窗口、目标与油桶层数）随 v8 分享码保存，修改后立即重算；手动特殊状态条纹仅本机保存。',
+  shareCodeNotice: '提示：v8 分享码会保存油桶蟹（Boss 14）方案配置；时间轴手动特殊状态条纹仅保存在本机。',
   resetBtn: '重置本难度',
   resetConfirm: '确定清空当前难度的油桶蟹机制与 P2 校准吗？',
   tabs: {
@@ -186,8 +187,8 @@ const ZH: OilCrabI18nPack = {
     AA: '普攻',
   },
   phaseSection: {
-    title: 'P2 与转场（复用 Boss 校准）',
-    reusedHint: '与时间轴「标定」同步，留空表示全程 P1。支持 m:ss、秒或帧(如 1800f)。',
+    title: 'P2 与转场（与时间轴同步）',
+    reusedHint: '与时间轴「调整转场」同步，留空表示全程 P1。支持 m:ss、秒或帧(如 1800f)。',
     transitionStart: '转场开始',
     p2Start: 'P2 开始',
     apply: '应用',
@@ -283,6 +284,7 @@ const ZH: OilCrabI18nPack = {
       steel: 'P2',
     },
     invalidBadge: '无效',
+    pendingReselectBadge: '待重选!',
     clickToEdit: '点击编辑目标与事件',
     editBtn: '编辑',
     blockedReasons: {
@@ -305,8 +307,8 @@ const EN: OilCrabI18nPack = {
   armorLightParts: 'Light: Damaged Hull / Steel Claw',
   defenseSummary: `Base DEF: P1 ${OIL_CRAB_P1_BASE_DEFENSE} · P2 ${OIL_CRAB_P2_BASE_DEFENSE} (30fps)`,
   globalArmorIgnored: 'Boss 14 uses per-part dual armor; global armor selection does not override part armor.',
-  localOnlyNotice: 'Saved locally per difficulty (excluded from share codes). Re-simulates immediately on change.',
-  shareCodeNotice: 'Note: Oil Crab (Boss 14) local calibration is stored per difficulty and is not included in share codes.',
+  localOnlyNotice: 'Oil Crab plan settings (P2, breaks, windows, targets, drums) are saved in v8 share codes and re-simulate immediately; manual special state stripes are local-only.',
+  shareCodeNotice: 'Note: v8 share codes include Oil Crab (Boss 14) plan settings; manual special state stripes are stored locally only.',
   resetBtn: 'Reset Diff',
   resetConfirm: 'Clear all Oil Crab mechanics & P2 calibration for this difficulty?',
   tabs: {
@@ -354,7 +356,7 @@ const EN: OilCrabI18nPack = {
   },
   phaseSection: {
     title: 'P2 & Transition (Synced)',
-    reusedHint: 'Reuses timeline Boss calibration; empty = P1 only. Accepts m:ss, sec, or Nf.',
+    reusedHint: 'Synced with Timeline "Phase Transitions"; empty = P1 only. Accepts m:ss, sec, or Nf.',
     transitionStart: 'Trans Start',
     p2Start: 'P2 Start',
     apply: 'Apply',
@@ -450,6 +452,7 @@ const EN: OilCrabI18nPack = {
       steel: 'P2',
     },
     invalidBadge: 'Invalid',
+    pendingReselectBadge: 'Reselect!',
     clickToEdit: 'Click to edit target & event',
     editBtn: 'Edit',
     blockedReasons: {
@@ -472,8 +475,8 @@ const JA: OilCrabI18nPack = {
   armorLightParts: '軽装備：破損した船体 / 鋼鉄ハサミ',
   defenseSummary: `基礎防御：P1 全部位 ${OIL_CRAB_P1_BASE_DEFENSE} ・ P2 ${OIL_CRAB_P2_BASE_DEFENSE}（30fps）`,
   globalArmorIgnored: 'Boss 14 は部位別の二重装甲で計算されます。全体の装甲選択は部位装甲を上書きしません。',
-  localOnlyNotice: '難易度ごとにローカル保存（共有コードには含まれません）。変更すると即座に再計算されます。',
-  shareCodeNotice: '注意：オイルクラブ（Boss 14）の個別較正はローカル保存され、共有コードには含まれません。',
+  localOnlyNotice: 'オイルクラブの編成設定（P2・破壊・ウィンドウ・対象・ドラム缶）は v8 共有コードに保存され即座に再計算されます。手動の特殊状態ストライプのみ端末ローカル保存です。',
+  shareCodeNotice: '注意：v8 共有コードにはオイルクラブ（Boss 14）の編成設定が保存されます。タイムラインの手動特殊状態ストライプのみローカル保存です。',
   resetBtn: 'この難易度をリセット',
   resetConfirm: '現在の難易度のオイルクラブ較正と P2 移行をリセットしますか？',
   tabs: {
@@ -520,8 +523,8 @@ const JA: OilCrabI18nPack = {
     AA: '通常攻撃',
   },
   phaseSection: {
-    title: 'P2・移行（ボス較正と同期）',
-    reusedHint: 'タイムラインの「較正」と共有。空欄は P1 のみ。m:ss / 秒 / Nf に対応。',
+    title: 'P2・移行（タイムラインと同期）',
+    reusedHint: 'タイムラインの「移行調整」と同期。空欄は P1 のみ。m:ss / 秒 / Nf に対応。',
     transitionStart: '移行開始',
     p2Start: 'P2 開始',
     apply: '適用',
@@ -617,6 +620,7 @@ const JA: OilCrabI18nPack = {
       steel: 'P2',
     },
     invalidBadge: '無効',
+    pendingReselectBadge: '再選択!',
     clickToEdit: 'クリックして対象・イベントを編集',
     editBtn: '編集',
     blockedReasons: {

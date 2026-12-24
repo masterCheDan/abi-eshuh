@@ -5,6 +5,7 @@ import { getBossMechanicsI18n } from './bossMechanicsI18n'
 import {
   bandPixelMetrics,
   clearBossCalibration,
+  clearSpecialStateCalibrations,
   formatFramesToTime,
   getBossCalibration,
   getPhaseThemeStyle,
@@ -539,8 +540,18 @@ describe('bossMechanicsModel', () => {
     expect(parseTimeInputToFrames('abc')).toBeNull()
 
     expect(formatFramesToTime(0)).toBe('0:00')
+    expect(formatFramesToTime(900)).toBe('0:30')
     expect(formatFramesToTime(2250)).toBe('1:15')
     expect(formatFramesToTime(2265)).toBe('1:15.5')
+
+    // 30fps non-integer second round-trip (899 / 901 and all sub-second remainders 0..29)
+    expect(formatFramesToTime(899)).toBe('0:29.97')
+    expect(parseTimeInputToFrames(formatFramesToTime(899))).toBe(899)
+    expect(formatFramesToTime(901)).toBe('0:30.03')
+    expect(parseTimeInputToFrames(formatFramesToTime(901))).toBe(901)
+    for (let f = 870; f <= 930; f++) {
+      expect(parseTimeInputToFrames(formatFramesToTime(f))).toBe(f)
+    }
   })
 
   it('provides distinct light/dark theme palettes and complete zh/en/ja copy', () => {
@@ -670,5 +681,116 @@ describe('bossMechanicsModel', () => {
       calibration: cal,
     })!
     expect(jaModel.specialStates.slice(0, 3).map((s) => s.label)).toEqual(['右腕起動', '胸部起動', '左腕起動'])
+  })
+
+  it('uses unified planPhaseState & multiTarget catalog phases (ignores stale calibration transitions and raw panel counts)', () => {
+    const hovercraft = makeHovercraftBoss()
+    const storage = createMemoryStorage()
+    // Stale transition in legacy calibration storage at 3000F must be ignored when planPhaseState is provided
+    const staleCal = upsertPhaseTransitionCalibration(10, 5, { phaseIndex: 1, startFrame: 3000 }, storage)
+
+    const unified = resolveBossMechanicsLayer({
+      boss: hovercraft,
+      difficulty: 5,
+      totalFrames: 7200,
+      locale: 'zh',
+      calibration: staleCal,
+      planPhaseState: {
+        startingPhaseIndex: 0,
+        transitions: [{ toPhaseIndex: 1, completeFrame: 900 }],
+      },
+    })!
+
+    expect(unified.uncalibratedPhaseCount).toBe(0)
+    expect(unified.phases).toHaveLength(2)
+    expect(unified.phases[0]).toMatchObject({ phaseIndex: 0, startFrame: 0, endFrame: 900 })
+    expect(unified.phases[1]).toMatchObject({ phaseIndex: 1, startFrame: 900, endFrame: 7200, source: 'manual' })
+    expect(unified.transitions).toHaveLength(1)
+    expect(unified.transitions[0]).toMatchObject({ fromPhaseIndex: 0, toPhaseIndex: 1, startFrame: 900, endFrame: 900 })
+
+    // Yesod (Boss 13) has 3 DifficultyStats.phases but only 2 real phases in multiTarget catalog
+    const yesod: BossData = {
+      Id: 13,
+      PathName: 'yesod',
+      Name: 'Yesod',
+      ArmorType: 'Unarmed',
+      BulletType: 'Normal',
+      BulletTypeInsane: 'Mystic',
+      Terrain: ['Indoor'],
+      BattleDuration: [240, 240, 240, 240, 240, 240, 240, 240],
+      MaxDifficulty: [7, 7, 7],
+      DifficultyStats: [
+        null,
+        null,
+        null,
+        null,
+        null,
+        {
+          level: 80,
+          id: 1,
+          name: 'Yesod',
+          maxHp: 10000000,
+          attack: 5000,
+          defense: 500,
+          evasion: 100,
+          criticalResistance: 100,
+          criticalDamageResistance: 8000,
+          phases: [
+            { id: 1, name: 'Yesod', maxHp: 10000000, attack: 5000, defense: 500, evasion: 100, criticalResistance: 100, criticalDamageResistance: 8000 },
+            { id: 2, name: '右臂 1', maxHp: 5000000, attack: 5000, defense: 500, evasion: 100, criticalResistance: 100, criticalDamageResistance: 8000 },
+            { id: 3, name: '右臂 2', maxHp: 5000000, attack: 5000, defense: 500, evasion: 100, criticalResistance: 100, criticalDamageResistance: 8000 },
+          ],
+        },
+      ],
+    }
+    const yesodModel = resolveBossMechanicsLayer({
+      boss: yesod,
+      difficulty: 5,
+      totalFrames: 7200,
+      locale: 'zh',
+      planPhaseState: { startingPhaseIndex: 0, transitions: [] },
+    })!
+    expect(yesodModel.phaseSlots).toHaveLength(2)
+    expect(yesodModel.uncalibratedPhaseCount).toBe(1)
+
+    // Single-phase boss (Binah 1) has only 1 real phase in multiTarget catalog
+    const binah: BossData = {
+      ...yesod,
+      Id: 1,
+      PathName: 'binah',
+      Name: 'Binah',
+    }
+    const binahModel = resolveBossMechanicsLayer({
+      boss: binah,
+      difficulty: 5,
+      totalFrames: 5400,
+      locale: 'zh',
+      planPhaseState: { startingPhaseIndex: 0, transitions: [] },
+    })!
+    expect(binahModel.phaseSlots).toHaveLength(1)
+    expect(binahModel.uncalibratedPhaseCount).toBe(0)
+  })
+
+  it('clearSpecialStateCalibrations preserves stored transitions and provides complete trilingual transitionDialog copy', () => {
+    const storage = createMemoryStorage()
+    upsertPhaseTransitionCalibration(14, 5, { phaseIndex: 1, startFrame: 2100 }, storage)
+    upsertSpecialStateCalibration(
+      14,
+      5,
+      { id: 'st-1', kind: 'groggy', label: 'Groggy', startFrame: 2400, endFrame: 2700 },
+      storage,
+    )
+
+    clearSpecialStateCalibrations(14, 5, storage)
+    const after = getBossCalibration(14, 5, storage)
+    expect(after?.transitions).toEqual([{ phaseIndex: 1, startFrame: 2100 }])
+    expect(after?.specialStates).toEqual([])
+
+    for (const locale of ['zh', 'en', 'ja'] as const) {
+      const pack = getBossMechanicsI18n(locale)
+      expect(pack.adjustTransitionsBtn.length).toBeGreaterThan(0)
+      expect(pack.transitionDialog.title.length).toBeGreaterThan(0)
+      expect(pack.transitionDialog.completionNote.length).toBeGreaterThan(0)
+    }
   })
 })

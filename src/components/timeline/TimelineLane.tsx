@@ -732,7 +732,8 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
 
           // 高亮：错误面板点击时对应帧的 EX 块闪烁
           const skillCrabTarget = getSkillCrabTarget(skill)
-          const showCrabTarget = isOilCrab && oilCrabConfig != null && (skillTargetsEnemy(skill) || skillCrabTarget !== undefined)
+          const isCrabPending = isOilCrab && skill.targetSelectionStatus === 'pending_selection' && skillCrabTarget === undefined
+          const showCrabTarget = isOilCrab && oilCrabConfig != null && !isCrabPending && (skillTargetsEnemy(skill) || skillCrabTarget !== undefined)
           const crabEval = showCrabTarget
             ? evaluateOilCrabTargetState({
                 config: oilCrabConfig,
@@ -759,7 +760,7 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
           const isHighlighted = highlightedFrame != null && skill.startFrame === highlightedFrame && isEx
 
           // 越界爆红检测直接消费引擎验证结果，避免重复实现减费规则。
-          const isWarning = Boolean(crabCompactLabel?.blocked) || (isEx && (() => {
+          const isWarning = Boolean(crabCompactLabel?.blocked) || isCrabPending || (isEx && (() => {
             if (globalExFrames.has(skill.startFrame)) return true
             return simulation?.errors.some(error =>
               error.frame === skill.startFrame
@@ -849,6 +850,18 @@ export function TimelineLane({ lane, pxPerFrame, isCollapsed, onToggleCollapse, 
                 >
                   <span className="inline-flex items-center gap-1">
                     <span>{skill.type.toUpperCase()}</span>
+                    {isCrabPending && (
+                      <span
+                        className="inline-flex items-center gap-0.5 px-1 rounded text-[8.5px] leading-tight shrink-0"
+                        style={{
+                          background: 'var(--danger-soft)',
+                          color: 'var(--danger)',
+                          border: '1px solid var(--danger)',
+                        }}
+                      >
+                        {oilCrabCopy.selector.pendingReselectBadge}
+                      </span>
+                    )}
                     {crabCompactLabel && (
                       <span
                         className="inline-flex items-center gap-0.5 px-1 rounded text-[8.5px] leading-tight shrink-0"

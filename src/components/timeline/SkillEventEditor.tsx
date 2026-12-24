@@ -115,8 +115,14 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
       targetGroups: targetGroups.length > 0 ? structuredClone(targetGroups) : undefined,
       shotSplashIndices: isHarunaNy && targetGroups.length > 0 && shotSplashIndices ? structuredClone(shotSplashIndices) : undefined,
       targetInteraction: targetGroups.length > 0 ? interactionKind : undefined,
-      targetSelectionStatus: targetGroups.length > 0 ? 'resolved' : skill.targetSelectionStatus,
-      targetSelectionReason: targetGroups.length > 0 ? undefined : skill.targetSelectionReason,
+      targetSelectionStatus:
+        targetGroups.length > 0 || (isOilCrab && targets.has(-1))
+          ? 'resolved'
+          : skill.targetSelectionStatus,
+      targetSelectionReason:
+        targetGroups.length > 0 || (isOilCrab && targets.has(-1))
+          ? undefined
+          : skill.targetSelectionReason,
       triggerSource: 'manual',
       trigger: { source: 'manual', reasons, conditionEndFrame: endFrame === '' ? undefined : Number(endFrame) },
     })
