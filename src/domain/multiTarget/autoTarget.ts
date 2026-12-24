@@ -6,17 +6,262 @@
  * unverified targets, and keep AA/ammo/reload/attack-count NS advancing when pending.
  */
 
+import bossesJson from '../../data/bosses.min.json'
+import type { BossData, BossUnitTarget } from '../../types/boss'
 import { evaluateTargetEligibility, findTargetInPhase, listSelectableTargets } from './catalog'
 import { resolvePhaseAtFrame } from './snapshotV8'
 import type {
   AutoTargetContext,
   AutoTargetResolution,
+  AutoTargetSwitchPoint,
   PerCastTargetOverride,
   PhaseTransitionEvent,
   SkillActionKind,
   SkillInteractionKind,
+  TargetCatalogEntry,
   TargetFaction,
 } from './types'
+
+const AUTO_TARGET_BOSS_DB = bossesJson as unknown as Record<string, BossData>
+
+function lookupBossData(bossId: number, bossData?: BossData | null): BossData | null {
+  if (bossData) return bossData
+  return (
+    AUTO_TARGET_BOSS_DB[String(bossId)] ??
+    Object.values(AUTO_TARGET_BOSS_DB).find((b) => b.Id === bossId) ??
+    null
+  )
+}
+
+/**
+ * Resolves the real internal numeric unit ID for a catalog entry from `BossData`
+ * (`BossUnitTarget.id`, `BossPhaseTarget.id`, or `BossDifficultyStats.id`).
+ * Returns `null` when unavailable so callers fall back to explicit catalog order.
+ */
+export function resolveTargetInternalUnitId(
+  entry: TargetCatalogEntry,
+  bossId: number,
+  difficulty: number,
+  bossData?: BossData | null,
+): number | null {
+  const resolvedBoss = lookupBossData(bossId, bossData)
+  const diffStats = resolvedBoss?.DifficultyStats?.[difficulty] ?? null
+  if (!diffStats) return null
+
+  const binding = entry.stats
+  if (binding.source === 'boss_unit') {
+    const units: readonly BossUnitTarget[] = diffStats.units ?? []
+    let matched: BossUnitTarget | undefined
+    if (binding.matchUnitIndex !== undefined) {
+      matched = units[binding.matchUnitIndex]
+    } else if (binding.matchUnitIdTensGroup !== undefined) {
+      matched = units.find((u) => Math.floor((u.id % 1000) / 10) === binding.matchUnitIdTensGroup)
+    } else if (binding.matchUnitIdSuffix !== undefined) {
+      matched = units.find((u) => u.id % 100 === binding.matchUnitIdSuffix)
+    }
+    return typeof matched?.id === 'number' && Number.isFinite(matched.id) ? matched.id : null
+  }
+
+  if (binding.source === 'boss_phase') {
+    const phaseStats = diffStats.phases?.[binding.bossPhaseIndex]
+    return typeof phaseStats?.id === 'number' && Number.isFinite(phaseStats.id) ? phaseStats.id : null
+  }
+
+  if (binding.source === 'boss_primary') {
+    return typeof diffStats.id === 'number' && Number.isFinite(diffStats.id) ? diffStats.id : null
+  }
+
+  return null
+}
+
+function pickBestDefaultEntry(
+  entries: readonly TargetCatalogEntry[],
+  bossId: number,
+  difficulty: number,
+  bossData?: BossData | null,
+): { readonly entry: TargetCatalogEntry; readonly source: 'unique_legal' | 'primary_target' | 'default_order' } | null {
+  if (entries.length === 0) return null
+  if (entries.length === 1) {
+    return { entry: entries[0], source: 'unique_legal' }
+  }
+
+  const pickByStableId = (pool: readonly TargetCatalogEntry[]): TargetCatalogEntry => {
+    const indexed = pool.map((entry, catalogIndex) => ({
+      entry,
+      catalogIndex,
+      unitId: resolveTargetInternalUnitId(entry, bossId, difficulty, bossData),
+    }))
+    indexed.sort((a, b) => {
+      if (a.unitId !== null && b.unitId !== null && a.unitId !== b.unitId) {
+        return a.unitId - b.unitId
+      }
+      if (a.unitId !== null && b.unitId === null) return -1
+      if (a.unitId === null && b.unitId !== null) return 1
+      return a.catalogIndex - b.catalogIndex
+    })
+    return indexed[0].entry
+  }
+
+  const primaries = entries.filter((e) => e.isPrimary)
+  if (primaries.length > 0) {
+    return { entry: pickByStableId(primaries), source: 'primary_target' }
+  }
+
+  return { entry: pickByStableId(entries), source: 'default_order' }
+}
+
+/**
+ * Lists all confirmed legal direct-selectable targets for team-wide AA / free attack auto-NS
+ * in the given boss/difficulty/phase.
+ */
+export function listTeamAutoTargetCandidates(
+  bossId: number,
+  difficulty: number,
+  phaseIndex: number,
+  options?: { readonly action?: 'AA' | 'NS'; readonly interaction?: SkillInteractionKind },
+): readonly TargetCatalogEntry[] {
+  const action = options?.action ?? 'AA'
+  const interaction = options?.interaction ?? 'attack'
+  return listSelectableTargets(bossId, difficulty, phaseIndex, {
+    action,
+    interaction,
+    factions: defaultFactionsForInteraction(interaction),
+    includeUnverifiedForManual: false,
+    requireDirectSelectable: true,
+  }).map((item) => item.entry)
+}
+
+/**
+ * Resolves the automatic default target for a phase when the player has not chosen an explicit
+ * starting target or switch point:
+ * 1. Unique legal target (`unique_legal`)
+ * 2. Legal primary boss target (`primary_target`)
+ * 3. Stable internal unit ID ascending, falling back to explicit catalog order (`default_order`, e.g. KAITEN P1 red)
+ */
+export function resolvePhaseDefaultAutoTarget(
+  bossId: number,
+  difficulty: number,
+  phaseIndex: number,
+  options?: {
+    readonly action?: 'AA' | 'NS'
+    readonly interaction?: SkillInteractionKind
+    readonly bossData?: BossData | null
+  },
+): {
+  readonly entry: TargetCatalogEntry
+  readonly source: 'unique_legal' | 'primary_target' | 'default_order'
+  readonly legalEntries: readonly TargetCatalogEntry[]
+} | null {
+  const legalEntries = listTeamAutoTargetCandidates(bossId, difficulty, phaseIndex, options)
+  const picked = pickBestDefaultEntry(legalEntries, bossId, difficulty, options?.bossData)
+  if (!picked) return null
+  return {
+    entry: picked.entry,
+    source: picked.source,
+    legalEntries,
+  }
+}
+
+/**
+ * Returns the frame at which `phaseIndex` begins under `(startingPhaseIndex, phaseTransitions)`.
+ * Switch points strictly earlier than this frame belong to a previous phase and are reset on transition.
+ */
+export function resolveActivePhaseStartFrame(
+  startingPhaseIndex: number,
+  phaseTransitions: readonly PhaseTransitionEvent[],
+  phaseIndex: number,
+): number {
+  if (phaseIndex <= startingPhaseIndex) return 0
+  const entered = phaseTransitions.find((tr) => tr.toPhaseIndex === phaseIndex)
+  return entered ? entered.completeFrame : 0
+}
+
+/**
+ * Finds the active switch point at `frame` within the current phase `(phaseStartFrame, frame]`.
+ * Switch points strictly after `phaseStartFrame` take effect on their exact release frame
+ * until the next switch point or phase transition. The phase starting target (`phaseDefaultFocus`)
+ * remains uniquely authoritative at `phaseStartFrame` (frame 0 or any transition `completeFrame`).
+ */
+export function resolveActiveSwitchPointAtFrame(
+  switches: readonly AutoTargetSwitchPoint[] | undefined,
+  phaseStartFrame: number,
+  frame: number,
+): AutoTargetSwitchPoint | null {
+  if (!switches || switches.length === 0) return null
+  let active: AutoTargetSwitchPoint | null = null
+  for (const sw of switches) {
+    if (sw.frame <= phaseStartFrame || sw.frame > frame) continue
+    if (!active || sw.frame >= active.frame) {
+      active = sw
+    }
+  }
+  return active
+}
+
+export type AutoTargetSwitchValidationError =
+  | { readonly code: 'invalid_frame' }
+  | { readonly code: 'out_of_range'; readonly frame: number; readonly totalFrames: number }
+  | { readonly code: 'duplicate_frame'; readonly frame: number }
+  | { readonly code: 'phase_start_frame'; readonly frame: number; readonly phaseIndex: number }
+  | { readonly code: 'single_target_phase'; readonly phaseIndex: number; readonly lockedTargetName: string }
+  | { readonly code: 'illegal_target'; readonly phaseIndex: number; readonly targetId: string }
+
+/**
+ * Validates a single team-wide auto-target switch point before insertion/update:
+ * - Non-negative safe integer frame within [0, totalFrames]
+ * - Phase at `frame` must have >1 legal AA / free auto-NS targets (single-target phases auto-lock)
+ * - Frame must NOT equal the active phase start frame (0 or a transition `completeFrame`)
+ * - No duplicate frame (ignoring `editingOriginalFrame` when editing in place)
+ * - Target exists and is auto-selectable for AA / free auto-NS in the phase resolved at `frame`
+ */
+export function validateAutoTargetSwitchPoint(params: {
+  readonly bossId: number
+  readonly difficulty: number
+  readonly totalFrames: number
+  readonly startingPhaseIndex: number
+  readonly phaseTransitions: readonly PhaseTransitionEvent[]
+  readonly existingSwitches: readonly AutoTargetSwitchPoint[]
+  readonly frame: number
+  readonly targetId: string
+  readonly editingOriginalFrame?: number | null
+}): AutoTargetSwitchValidationError | null {
+  const { frame, targetId } = params
+  if (!Number.isSafeInteger(frame) || frame < 0) {
+    return { code: 'invalid_frame' }
+  }
+  const safeMax = Math.max(0, Math.round(params.totalFrames))
+  if (frame > safeMax) {
+    return { code: 'out_of_range', frame, totalFrames: safeMax }
+  }
+  const phaseIndex = resolvePhaseAtFrame(params.startingPhaseIndex, params.phaseTransitions, frame)
+  const legalCandidates = listTeamAutoTargetCandidates(params.bossId, params.difficulty, phaseIndex)
+  if (legalCandidates.length === 1) {
+    return { code: 'single_target_phase', phaseIndex, lockedTargetName: legalCandidates[0].name }
+  }
+  const phaseStartFrame = resolveActivePhaseStartFrame(
+    params.startingPhaseIndex,
+    params.phaseTransitions,
+    phaseIndex,
+  )
+  if (frame === phaseStartFrame) {
+    return { code: 'phase_start_frame', frame, phaseIndex }
+  }
+  const hasDuplicate = params.existingSwitches.some(
+    (sw) => sw.frame === frame && sw.frame !== params.editingOriginalFrame,
+  )
+  if (hasDuplicate) {
+    return { code: 'duplicate_frame', frame }
+  }
+  const entry = findTargetInPhase(params.bossId, params.difficulty, phaseIndex, targetId)
+  if (!entry) {
+    return { code: 'illegal_target', phaseIndex, targetId }
+  }
+  const elig = evaluateTargetEligibility(entry, 'AA', 'attack', { requireDirectSelectable: true })
+  if (!elig.autoSelectable) {
+    return { code: 'illegal_target', phaseIndex, targetId }
+  }
+  return null
+}
 
 function defaultFactionsForInteraction(interaction: SkillInteractionKind): readonly TargetFaction[] {
   if (interaction === 'heal' || interaction === 'shield' || interaction === 'buff') {
@@ -42,18 +287,19 @@ function pending(
 }
 
 /**
- * Resolves the target for an AA or auto-NS attack at `context.frame`.
+ * Resolves the target for an AA or auto-NS attack at `context.frame` (release/cast time).
  *
  * Priority order:
  * 1. Confirmed forced directive (e.g. ConcentratedTarget / taunt) applicable to this action
- * 2. Explicit per-cast override (verified against castId, studentId, action, phase, eligibility)
+ * 2. Explicit per-cast override (legacy compatibility; verified against castId, studentId, action, phase, eligibility)
  * 3. If condition is non-free (nearest / lowest_hp / highest_atk / random) and >1 legal candidate
  *    exists without condition evidence -> 'pending_selection' (NEVER falls back to primary target)
- * 4. Player-configured phase default focus (must be legal for this phase & action)
- * 5. Unique legal candidate in the phase
- * 6. Unambiguous primary target (`isPrimary: true`) when condition is 'free'
- * 7. Otherwise -> 'pending_selection' (advances attack cycle, blocks unconfirmed state triggers,
- *    excludes damage from confirmed totals)
+ * 4. Unique legal candidate in the phase (`unique_legal`: auto-locks immediately even if a phase focus
+ *    or switch point points to another target)
+ * 5. Active team-wide auto-target switch point in the current phase (`phaseStartFrame <= sw.frame <= frame`)
+ * 6. Player-configured phase starting focus (`phaseDefaultFocus[phaseIndex]`, must be legal for this phase & action)
+ * 7. Unambiguous legal primary target (`isPrimary: true`), else stable internal unit ID / catalog order
+ *    (free AA and free auto-NS always lock a legal target and never stall on `ambiguous_candidates`)
  */
 export function resolveAutoTarget(context: AutoTargetContext): AutoTargetResolution {
   const phaseIndex = resolvePhaseAtFrame(
@@ -175,7 +421,47 @@ export function resolveAutoTarget(context: AutoTargetContext): AutoTargetResolut
     return pending(phaseIndex, 'missing_condition_data', candidateIds)
   }
 
-  // 4. Player-configured phase default focus
+  // 4. Unique legal candidate in the phase: auto-lock immediately (never pending even if a phase
+  //    focus or switch point points elsewhere; forced directives and explicit overrides still take precedence above)
+  if (candidateIds.length === 1) {
+    return {
+      status: 'resolved',
+      phaseIndex,
+      targetId: candidateIds[0],
+      source: 'unique_legal',
+      advanceAttackCycle: true,
+      allowStateTrigger: true,
+      includeInConfirmedDamage: true,
+    }
+  }
+
+  // 5. Active team-wide auto-target switch point within the current phase (reset on phase transition)
+  const phaseStartFrame = resolveActivePhaseStartFrame(
+    context.startingPhaseIndex,
+    context.phaseTransitions,
+    phaseIndex,
+  )
+  const activeSwitch = resolveActiveSwitchPointAtFrame(
+    context.autoTargetSwitches,
+    phaseStartFrame,
+    context.frame,
+  )
+  if (activeSwitch) {
+    if (candidateIds.includes(activeSwitch.targetId)) {
+      return {
+        status: 'resolved',
+        phaseIndex,
+        targetId: activeSwitch.targetId,
+        source: 'auto_target_switch',
+        advanceAttackCycle: true,
+        allowStateTrigger: true,
+        includeInConfirmedDamage: true,
+      }
+    }
+    return pending(phaseIndex, 'focus_invalid_for_phase_or_skill', candidateIds)
+  }
+
+  // 6. Player-configured phase starting focus
   const focusTargetId = context.phaseDefaultFocus?.[phaseIndex]
   if (focusTargetId !== undefined) {
     if (candidateIds.includes(focusTargetId)) {
@@ -192,35 +478,25 @@ export function resolveAutoTarget(context: AutoTargetContext): AutoTargetResolut
     return pending(phaseIndex, 'focus_invalid_for_phase_or_skill', candidateIds)
   }
 
-  // 5. Unique legal candidate
-  if (candidateIds.length === 1) {
+  // 7. Automatic default lock: primary boss -> stable internal unit ID / catalog order
+  const defaultPick = pickBestDefaultEntry(
+    autoLegalEntries.map((item) => item.entry),
+    context.bossId,
+    context.difficulty,
+  )
+  if (defaultPick) {
     return {
       status: 'resolved',
       phaseIndex,
-      targetId: candidateIds[0],
-      source: 'unique_legal',
+      targetId: defaultPick.entry.id,
+      source: defaultPick.source,
       advanceAttackCycle: true,
       allowStateTrigger: true,
       includeInConfirmedDamage: true,
     }
   }
 
-  // 6. Unambiguous primary target (free targeting only)
-  const primaries = autoLegalEntries.filter((item) => item.entry.isPrimary)
-  if (primaries.length === 1) {
-    return {
-      status: 'resolved',
-      phaseIndex,
-      targetId: primaries[0].entry.id,
-      source: 'primary_target',
-      advanceAttackCycle: true,
-      allowStateTrigger: true,
-      includeInConfirmedDamage: true,
-    }
-  }
-
-  // 7. Ambiguous candidates (e.g. KAITEN P1 5 rangers without focus)
-  return pending(phaseIndex, 'ambiguous_candidates', candidateIds)
+  return pending(phaseIndex, 'no_legal_target', [])
 }
 
 export interface TimelineAttackIdentity {

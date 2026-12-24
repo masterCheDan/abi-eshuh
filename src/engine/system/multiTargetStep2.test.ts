@@ -332,7 +332,7 @@ describe('Step 2 vertical integration (2A v8 shareCode, 2C Hovercraft/Binah/KAIT
     expect(summary.byTarget.some((b) => b.targetCatalogId === 'hovercraft_guidance' && b.transferredExpected > 0)).toBe(true)
   })
 
-  it('2C: KAITEN P1 AA without focus advances attack cycle while marking AA damage pending_selection (excluded from confirmed total), and focus resolves exact ranger defense', () => {
+  it('2C: KAITEN P1 AA without focus auto-locks kaiten_red (DEF 1332, zero pending damage), and focus switches to exact ranger defense', () => {
     const attacker = makeTestStriker(902002, 'Explosion')
     const students = new Map([[attacker.Id, attacker]])
     const lanes = baselineLanes([attacker])
@@ -357,13 +357,14 @@ describe('Step 2 vertical integration (2A v8 shareCode, 2C Hovercraft/Binah/KAIT
     })
     const noFocusAa = noFocus.normalAttackLedger ?? []
     expect(noFocusAa.length).toBeGreaterThan(0)
-    expect(noFocusAa.every((e) => e.damageIncompleteReason === 'ambiguous_candidates')).toBe(true)
+    expect(noFocusAa.every((e) => e.targetCatalogId === 'kaiten_red' && !e.damageIncompleteReason)).toBe(true)
+    expect(noFocusAa[0].damage?.status === 'estimated' && noFocusAa[0].damage.factors.defense).toBe(1332)
     const noFocusSummary = summarizeDamage(
       filterDamageEntries({ skillEntries: [], normalAttackEntries: noFocusAa, scopeMode: 'all_with_aa', maxFrame: 200 }).entries,
       200,
     )
-    expect(noFocusSummary.expected).toBe(0)
-    expect(noFocusSummary.incompleteCount).toBe(noFocusAa.length)
+    expect(noFocusSummary.expected).toBeGreaterThan(0)
+    expect(noFocusSummary.incompleteCount).toBe(0)
 
     // With focus on kaiten_red (DEF 1332) vs kaiten_black (DEF 333)
     const redFocus = runSimulation({
@@ -483,7 +484,7 @@ describe('Step 2 vertical integration (2A v8 shareCode, 2C Hovercraft/Binah/KAIT
     expect(preparePlanImport(badDecoded, studentsMap, bossesDb)).toHaveProperty('error')
   })
 
-  it('2C: resolves enemy-targeting NS via resolveAutoTarget (KAITEN P1 pending_selection without focus, resolved with phase focus)', () => {
+  it('2C: resolves enemy-targeting NS via resolveAutoTarget (KAITEN P1 auto-locks kaiten_red without focus, switches with phase focus)', () => {
     const attacker = makeTestStriker(902011, 'Explosion')
     attacker.Skills.P = {
       ...attacker.Skills.P,
@@ -507,7 +508,7 @@ describe('Step 2 vertical integration (2A v8 shareCode, 2C Hovercraft/Binah/KAIT
       trigger: { source: 'manual', reasons: ['interval'] },
     })
 
-    // Without focus in KAITEN P1 (5 legal rangers) -> pending_selection, excluded from confirmed total
+    // Without focus in KAITEN P1 -> auto-locks kaiten_red (Normal DEF 1332) with confirmed damage
     const noFocus = runSimulation({
       lanes,
       students,
@@ -526,12 +527,16 @@ describe('Step 2 vertical integration (2A v8 shareCode, 2C Hovercraft/Binah/KAIT
       },
     })
     expect(noFocus.errors).toEqual([])
-    const pendingNs = noFocus.effectLedger.find((e) => e.skillRef.kind === 'public')!
-    expect(pendingNs.damageIncompleteReason).toBe('pending_selection')
-    expect(pendingNs.damage?.status).toBe('unsupported')
-    expect(summarizeDamage(noFocus.effectLedger, 150).expected).toBe(0)
+    const autoNs = noFocus.effectLedger.find((e) => e.skillRef.kind === 'public')!
+    expect(autoNs.targetCatalogId).toBe('kaiten_red')
+    expect(autoNs.damageIncompleteReason).toBeUndefined()
+    expect(autoNs.damage?.status).toBe('estimated')
+    if (autoNs.damage?.status === 'estimated') {
+      expect(autoNs.damage.factors.defense).toBe(1332)
+    }
+    expect(summarizeDamage(noFocus.effectLedger, 150).expected).toBeGreaterThan(0)
 
-    // With phase focus on kaiten_red (Normal DEF 1332) -> resolved & estimated with real DEF
+    // With phase focus on kaiten_black (Normal DEF 333) -> switches target & uses real DEF 333
     const withFocus = runSimulation({
       lanes,
       students,
@@ -545,16 +550,16 @@ describe('Step 2 vertical integration (2A v8 shareCode, 2C Hovercraft/Binah/KAIT
       multiTarget: {
         startingPhaseIndex: 0,
         phaseTransitions: [],
-        phaseDefaultFocus: { 0: 'kaiten_red' },
+        phaseDefaultFocus: { 0: 'kaiten_black' },
         perCastOverrides: [],
       },
     })
     expect(withFocus.errors).toEqual([])
     const resolvedNs = withFocus.effectLedger.find((e) => e.skillRef.kind === 'public')!
-    expect(resolvedNs.targetCatalogId).toBe('kaiten_red')
+    expect(resolvedNs.targetCatalogId).toBe('kaiten_black')
     expect(resolvedNs.damage?.status).toBe('estimated')
     if (resolvedNs.damage?.status === 'estimated') {
-      expect(resolvedNs.damage.factors.defense).toBe(1332)
+      expect(resolvedNs.damage.factors.defense).toBe(333)
     }
     expect(summarizeDamage(withFocus.effectLedger, 150).expected).toBeGreaterThan(0)
   })

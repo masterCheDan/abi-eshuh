@@ -3,7 +3,7 @@ import { resolveAutoTarget, validatePerCastOverrides } from './autoTarget'
 import type { PerCastTargetOverride } from './types'
 
 describe('P1 auto-target resolution (AA & auto NS)', () => {
-  it('returns pending_selection for KAITEN P1 5 rangers with no focus while advancing attack cycle and blocking unconfirmed state triggers', () => {
+  it('auto-locks KAITEN P1 red ranger by stable internal unit ID when no focus or switch is configured (never pending or missing damage)', () => {
     const res = resolveAutoTarget({
       bossId: 5,
       difficulty: 5,
@@ -16,14 +16,15 @@ describe('P1 auto-target resolution (AA & auto NS)', () => {
       condition: 'free',
     })
 
-    expect(res.status).toBe('pending_selection')
-    if (res.status === 'pending_selection') {
-      expect(res.reason).toBe('ambiguous_candidates')
-      expect(res.candidateTargetIds).toHaveLength(5)
-      expect(res.advanceAttackCycle).toBe(true)
-      expect(res.allowStateTrigger).toBe(false)
-      expect(res.includeInConfirmedDamage).toBe(false)
-    }
+    expect(res).toMatchObject({
+      status: 'resolved',
+      phaseIndex: 0,
+      targetId: 'kaiten_red',
+      source: 'default_order',
+      advanceAttackCycle: true,
+      allowStateTrigger: true,
+      includeInConfirmedDamage: true,
+    })
   })
 
   it('uses phase default focus when valid, and flags focus_invalid_for_phase_or_skill when focus becomes illegal', () => {
@@ -215,5 +216,121 @@ describe('P1 auto-target resolution (AA & auto NS)', () => {
       },
     })
     expect(res).toMatchObject({ status: 'resolved', targetId: 'kaiten_green', source: 'forced_rule' })
+  })
+
+  it('auto-locks the unique legal target under free targeting even if phase focus or switch point points elsewhere, while preserving manual overrides and multi-target skill restrictions', () => {
+    // Geburah P1 AA has only 1 legal target (geburah_body_p1; icicle is AA-forbidden, heater is ally).
+    // Even if phaseDefaultFocus or autoTargetSwitches points to another target, free targeting auto-locks unique legal.
+    const focusElsewhere = resolveAutoTarget({
+      bossId: 12,
+      difficulty: 5,
+      frame: 300,
+      startingPhaseIndex: 0,
+      phaseTransitions: [],
+      studentId: 10000,
+      action: 'AA',
+      interaction: 'attack',
+      condition: 'free',
+      phaseDefaultFocus: { 0: 'geburah_icicle' },
+    })
+    expect(focusElsewhere).toMatchObject({
+      status: 'resolved',
+      phaseIndex: 0,
+      targetId: 'geburah_body_p1',
+      source: 'unique_legal',
+      includeInConfirmedDamage: true,
+    })
+
+    const switchElsewhere = resolveAutoTarget({
+      bossId: 4, // Hieronymus P1 INS: AA/NS attack only has hieronymus_body (purple relic forbids AA/NS)
+      difficulty: 5,
+      frame: 400,
+      startingPhaseIndex: 0,
+      phaseTransitions: [],
+      studentId: 10000,
+      action: 'NS',
+      interaction: 'attack',
+      condition: 'free',
+      autoTargetSwitches: [{ frame: 300, targetId: 'hieronymus_purple_relic' }],
+    })
+    expect(switchElsewhere).toMatchObject({
+      status: 'resolved',
+      phaseIndex: 0,
+      targetId: 'hieronymus_body',
+      source: 'unique_legal',
+      includeInConfirmedDamage: true,
+    })
+
+    // Explicit manual per-cast override on a 1-target phase still takes precedence (valid -> per_cast_override, illegal -> override_target_illegal)
+    const validManualOverride = resolveAutoTarget({
+      bossId: 12,
+      difficulty: 5,
+      frame: 300,
+      startingPhaseIndex: 0,
+      phaseTransitions: [],
+      studentId: 10000,
+      action: 'AA',
+      interaction: 'attack',
+      condition: 'free',
+      castId: 'aa_10000_f300',
+      perCastOverride: {
+        castId: 'aa_10000_f300',
+        studentId: 10000,
+        action: 'AA',
+        interaction: 'attack',
+        frame: 300,
+        phaseIndex: 0,
+        groups: [{ targetId: 'geburah_body_p1' }],
+      },
+    })
+    expect(validManualOverride).toMatchObject({
+      status: 'resolved',
+      targetId: 'geburah_body_p1',
+      source: 'per_cast_override',
+    })
+
+    const illegalManualOverride = resolveAutoTarget({
+      bossId: 12,
+      difficulty: 5,
+      frame: 300,
+      startingPhaseIndex: 0,
+      phaseTransitions: [],
+      studentId: 10000,
+      action: 'AA',
+      interaction: 'attack',
+      condition: 'free',
+      castId: 'aa_10000_f300',
+      perCastOverride: {
+        castId: 'aa_10000_f300',
+        studentId: 10000,
+        action: 'AA',
+        interaction: 'attack',
+        frame: 300,
+        phaseIndex: 0,
+        groups: [{ targetId: 'geburah_icicle', count: 1 }],
+      },
+    })
+    expect(illegalManualOverride.status).toBe('pending_selection')
+    if (illegalManualOverride.status === 'pending_selection') {
+      expect(illegalManualOverride.reason).toBe('override_target_illegal')
+    }
+
+    // Multi-target phase (>1 legal AA targets, e.g. Hovercraft P2 ship + guidance) with switch pointing to AA-forbidden missile still enforces skill restriction
+    const illegalMultiSwitch = resolveAutoTarget({
+      bossId: 10,
+      difficulty: 5,
+      frame: 1000,
+      startingPhaseIndex: 0,
+      phaseTransitions: [{ toPhaseIndex: 1, completeFrame: 900 }],
+      studentId: 10000,
+      action: 'AA',
+      interaction: 'attack',
+      condition: 'free',
+      autoTargetSwitches: [{ frame: 950, targetId: 'hovercraft_missile_1' }],
+    })
+    expect(illegalMultiSwitch.status).toBe('pending_selection')
+    if (illegalMultiSwitch.status === 'pending_selection') {
+      expect(illegalMultiSwitch.reason).toBe('focus_invalid_for_phase_or_skill')
+    }
   })
 })

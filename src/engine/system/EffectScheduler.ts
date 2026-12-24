@@ -154,6 +154,7 @@ export class EffectScheduler {
           interaction,
           condition: 'free',
           phaseDefaultFocus: env.multiTarget.phaseDefaultFocus,
+          autoTargetSwitches: env.multiTarget.autoTargetSwitches,
           perCastOverride: override,
           castId: intent.id,
         })

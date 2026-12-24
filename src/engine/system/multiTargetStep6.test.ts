@@ -25,9 +25,7 @@ import { encodeShareCode, decodeShareCode } from '../../utils/shareCode'
 import { preparePlanImport } from '../../utils/planTransfer'
 import { HarunaNySplashPicker } from '../../components/boss-panel/HarunaNySplashPicker'
 import { PhaseTargetPanel } from '../../components/boss-panel/PhaseTargetPanel'
-import { useSimulationStore } from '../../stores/useSimulationStore'
 import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
-import { useStudentStore } from '../../stores/useStudentStore'
 import { defaultNsScheduling } from '../../stores/useNsSchedulingStore'
 
 const TEST_BOSSES = bossesJson as unknown as Record<string, BossData>
@@ -585,12 +583,12 @@ describe('Step 6 · UI SSR & Real Engine-to-UI Pending AA/NS Override Integratio
     expect(html).toContain('第5发')
   })
 
-  it('real engine -> PhaseTargetPanel UI -> perCastOverride -> re-simulate resolves pending AA & NS', () => {
+  it('real engine -> PhaseTargetPanel UI -> auto-lock red, switch points & legacy perCastOverride compatibility', () => {
     const haruna = cloneStudentWithZeroCostEx(10002)
     const students = new Map<number, Student>([[haruna.Id, haruna]])
     const lanes = baselineLanes([haruna])
     lanes[0].skills.push({
-      eventId: 'ns_kaiten_pending_1',
+      eventId: 'ns_kaiten_auto_1',
       type: 'ns',
       name: haruna.Skills.P?.Name ?? 'NS',
       startFrame: 120,
@@ -600,7 +598,7 @@ describe('Step 6 · UI SSR & Real Engine-to-UI Pending AA/NS Override Integratio
       triggerSource: 'manual',
     })
 
-    // 1. Run real simulation on KAITEN P1 without focus -> AA & NS both pending
+    // 1. Run real simulation on KAITEN P1 without focus -> AA & NS both auto-lock kaiten_red (zero pending)
     const initialRes = runSimulation({
       lanes,
       students,
@@ -615,82 +613,108 @@ describe('Step 6 · UI SSR & Real Engine-to-UI Pending AA/NS Override Integratio
         startingPhaseIndex: 0,
         phaseTransitions: [],
         phaseDefaultFocus: {},
+        autoTargetSwitches: [],
         perCastOverrides: [],
       },
     })
 
-    const pendingAa = (initialRes.normalAttackLedger ?? []).find((e) => e.damageIncompleteReason === 'ambiguous_candidates')
-    const pendingNs = initialRes.effectLedger.find(
-      (e) => e.issuerId === haruna.Id && e.skillRef.kind === 'public' && e.damageIncompleteReason === 'pending_selection',
+    const firstAa = (initialRes.normalAttackLedger ?? [])[0]
+    const autoNs = initialRes.effectLedger.find(
+      (e) => e.issuerId === haruna.Id && e.skillRef.kind === 'public',
     )
-    expect(pendingAa).toBeDefined()
-    expect(pendingAa!.castId).toBe(`aa_${haruna.Id}_f${pendingAa!.frame}`)
-    expect(pendingNs).toBeDefined()
-    expect(pendingNs!.castId).toBe('ns_kaiten_pending_1')
+    expect(firstAa).toBeDefined()
+    expect(firstAa!.targetCatalogId).toBe('kaiten_red')
+    expect(firstAa!.damage?.status).toBe('estimated')
+    expect(autoNs).toBeDefined()
+    expect(autoNs!.targetCatalogId).toBe('kaiten_red')
+    expect(autoNs!.damage?.status).toBe('estimated')
 
-    // 2. Render PhaseTargetPanel with real SimulationResult & real StudentDB Record
-    useMultiTargetStore.getState().reset()
-    useStudentStore.setState({ students: { [String(haruna.Id)]: haruna } })
-    useSimulationStore.setState({ result: initialRes })
+    // 2. Render PhaseTargetPanel: sync Zustand's initialState snapshot for React SSR and always restore in finally
+    const renderPanelSsr = (props: Parameters<typeof PhaseTargetPanel>[0]) => {
+      const initialState = useMultiTargetStore.getInitialState()
+      const savedConfig = initialState.config
+      const savedNotices = initialState.importNotices
+      initialState.config = useMultiTargetStore.getState().config
+      initialState.importNotices = useMultiTargetStore.getState().importNotices
+      try {
+        return renderToStaticMarkup(createElement(PhaseTargetPanel, props))
+      } finally {
+        initialState.config = savedConfig
+        initialState.importNotices = savedNotices
+      }
+    }
 
-    const html = renderToStaticMarkup(
-      createElement(PhaseTargetPanel, {
+    try {
+      useMultiTargetStore.getState().reset()
+      const html = renderPanelSsr({
         bossId: 5,
         difficulty: 5,
         totalFrames: 5400,
-        simulationResult: initialRes,
-        studentsOverride: { [String(haruna.Id)]: haruna },
-      }),
-    )
-    expect(html).toContain('pending-auto-target-overrides')
-    expect(html).toContain('普攻 / 自动 NS 逐次目标指定')
-    expect(html).toContain(haruna.Name)
-    expect(html).toContain(`F${pendingAa!.frame}`)
-    expect(html).toContain('F120')
+      })
+      expect(html).not.toContain('pending-auto-target-overrides')
+      expect(html).not.toContain('逐次目标指定')
+      expect(html).toContain('phase-start-targets')
+      expect(html).toContain('自动（回转者-红）')
+      expect(html).toContain('auto-target-switches')
 
-    // 3. Apply per-cast overrides using the exact real castIds and re-simulate
-    useMultiTargetStore.getState().upsertPerCastOverride({
-      castId: pendingAa!.castId!,
-      studentId: haruna.Id,
-      action: 'AA',
-      interaction: 'attack',
-      frame: pendingAa!.frame,
-      phaseIndex: 0,
-      groups: [{ targetId: 'kaiten_red' }],
-    })
-    useMultiTargetStore.getState().upsertPerCastOverride({
-      castId: pendingNs!.castId!,
-      studentId: haruna.Id,
-      action: 'NS',
-      interaction: 'attack',
-      frame: 120,
-      phaseIndex: 0,
-      groups: [{ targetId: 'kaiten_black' }],
-    })
+      // 3. Add a switch point at F120 -> kaiten_black and verify AA/NS at F120+ switch cleanly
+      useMultiTargetStore.getState().upsertAutoTargetSwitch({ frame: 120, targetId: 'kaiten_black' })
+      // Legacy perCastOverride still takes priority when present, and UI renders only a one-click clear banner
+      useMultiTargetStore.getState().upsertPerCastOverride({
+        castId: firstAa!.castId!,
+        studentId: haruna.Id,
+        action: 'AA',
+        interaction: 'attack',
+        frame: firstAa!.frame,
+        phaseIndex: 0,
+        groups: [{ targetId: 'kaiten_pink' }],
+      })
 
-    const resolvedRes = runSimulation({
-      lanes,
-      students,
-      slotLevels: baselineSlots(lanes),
-      bossId: 5,
-      difficulty: 5,
-      armorType: 'LightArmor',
-      terrain: 1,
-      maxFrame: 300,
-      damage: makeDamageCfg([haruna]),
-      multiTarget: useMultiTargetStore.getState().config,
-    })
+      const htmlWithLegacy = renderPanelSsr({
+        bossId: 5,
+        difficulty: 5,
+        totalFrames: 5400,
+      })
+      expect(htmlWithLegacy).toContain('legacy-per-cast-overrides-banner')
+      expect(htmlWithLegacy).toContain('清除历史覆盖')
+      expect(htmlWithLegacy).toContain('F120')
+      expect(htmlWithLegacy).toContain('回转者-黑')
 
-    const fixedAa = (resolvedRes.normalAttackLedger ?? []).find((e) => e.castId === pendingAa!.castId)
-    const fixedNs = resolvedRes.effectLedger.find((e) => e.castId === 'ns_kaiten_pending_1')
-    expect(fixedAa?.targetCatalogId).toBe('kaiten_red')
-    expect(fixedAa?.damage?.status).toBe('estimated')
-    expect(fixedNs?.targetCatalogId).toBe('kaiten_black')
-    expect(fixedNs?.damage?.status).toBe('estimated')
+      const resolvedRes = runSimulation({
+        lanes,
+        students,
+        slotLevels: baselineSlots(lanes),
+        bossId: 5,
+        difficulty: 5,
+        armorType: 'LightArmor',
+        terrain: 1,
+        maxFrame: 300,
+        damage: makeDamageCfg([haruna]),
+        multiTarget: useMultiTargetStore.getState().config,
+      })
 
-    useSimulationStore.setState({ result: null })
-    useStudentStore.setState({ students: null })
-    useMultiTargetStore.getState().reset()
+      const overriddenAa = (resolvedRes.normalAttackLedger ?? []).find((e) => e.castId === firstAa!.castId)
+      const switchedNs = resolvedRes.effectLedger.find((e) => e.castId === 'ns_kaiten_auto_1')
+      expect(overriddenAa?.targetCatalogId).toBe('kaiten_pink')
+      expect(overriddenAa?.damage?.status).toBe('estimated')
+      expect(switchedNs?.targetCatalogId).toBe('kaiten_black')
+      expect(switchedNs?.damage?.status).toBe('estimated')
+
+      // 4. Hovercraft (P1 single-target, P2 multi-target): switch form shows single-target auto-lock hint for P1 while keeping time/frame inputs editable
+      useMultiTargetStore.getState().reset()
+      const hoverHtml = renderPanelSsr({
+        bossId: 10,
+        difficulty: 5,
+        totalFrames: 7200,
+      })
+      expect(hoverHtml).toContain('phase-single-lock-0')
+      expect(hoverHtml).toContain('switch-single-target-hint')
+      expect(hoverHtml).toContain('已自动锁定：若藻（泳装）')
+      expect(hoverHtml).toContain('aria-label="切换端点时间"')
+      expect(hoverHtml).toContain('aria-label="切换端点帧"')
+    } finally {
+      useMultiTargetStore.getState().reset()
+    }
   })
 })
 

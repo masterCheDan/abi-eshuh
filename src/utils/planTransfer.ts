@@ -184,6 +184,9 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
         startingPhaseIndex: rawMt.startingPhaseIndex,
         phaseTransitions: structuredClone(rawMt.phaseTransitions) as MultiTargetPlanConfig['phaseTransitions'],
         phaseDefaultFocus: structuredClone(rawMt.phaseDefaultFocus) as MultiTargetPlanConfig['phaseDefaultFocus'],
+        autoTargetSwitches: Array.isArray(rawMt.autoTargetSwitches)
+          ? (structuredClone(rawMt.autoTargetSwitches) as MultiTargetPlanConfig['autoTargetSwitches'])
+          : [],
         perCastOverrides: structuredClone(rawMt.perCastOverrides) as MultiTargetPlanConfig['perCastOverrides'],
         ...(rawMt.crabConfig !== undefined ? { crabConfig: structuredClone(rawMt.crabConfig as CrabConfig) } : {}),
       }
@@ -195,6 +198,7 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
           startingPhaseIndex: multiTarget.startingPhaseIndex,
           phaseTransitions: multiTarget.phaseTransitions,
           phaseDefaultFocus: multiTarget.phaseDefaultFocus,
+          autoTargetSwitches: multiTarget.autoTargetSwitches,
           perCastOverrides: multiTarget.perCastOverrides,
           ...(multiTarget.crabConfig ? { crabConfig: multiTarget.crabConfig } : {}),
           events: lanes.flatMap((lane) =>
@@ -294,6 +298,7 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
         startingPhaseIndex: migrated.snapshot.startingPhaseIndex,
         phaseTransitions: [...migrated.snapshot.phaseTransitions],
         phaseDefaultFocus: { ...migrated.snapshot.phaseDefaultFocus },
+        autoTargetSwitches: [...(migrated.snapshot.autoTargetSwitches ?? [])],
         perCastOverrides: [...migrated.snapshot.perCastOverrides],
       }
       const migratedByEventId = new Map(migrated.snapshot.events.map((ev) => [ev.eventId, ev]))

@@ -470,6 +470,7 @@ describe('Multi-Target Step 3 — ShiroKuro, Hod, KAITEN, Goz & anti-residue', (
       startingPhaseIndex: 0,
       phaseTransitions: [{ toPhaseIndex: 1, completeFrame: 900 }],
       phaseDefaultFocus: { 0: 'kaiten_red' },
+      autoTargetSwitches: [],
       perCastOverrides: [],
     })
     expect(useMultiTargetStore.getState().config.phaseDefaultFocus[0]).toBe('kaiten_red')

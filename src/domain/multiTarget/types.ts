@@ -207,6 +207,18 @@ export interface PhaseTransitionEvent {
   readonly completeFrame: number
 }
 
+/**
+ * A team-wide auto-target (AA / free auto-NS) switch point at a specific release frame.
+ * Takes effect at `frame` (cast/release time >= `frame`) until the next switch point
+ * in the same phase or until a phase transition resets to the new phase's starting focus.
+ */
+export interface AutoTargetSwitchPoint {
+  /** Release frame (30fps, non-negative integer) at which the target switch takes effect. */
+  readonly frame: number
+  /** Target catalog entry ID (must be legal for the active phase at `frame`). */
+  readonly targetId: string
+}
+
 export interface PerCastTargetOverride {
   /** Stable attack/event ID bound to a specific cast; never silently re-bound on reorder. */
   readonly castId: string
@@ -244,7 +256,9 @@ export interface MultiTargetTimelineSnapshotV8 {
   readonly phaseTransitions: readonly PhaseTransitionEvent[]
   /** Optional default focus targetId per 0-based phase index. */
   readonly phaseDefaultFocus: Readonly<Record<number, string>>
-  /** Per-cast manual overrides for AA / auto-NS. */
+  /** Optional team-wide auto-target switch points (AA / free auto-NS), sorted by unique frame. */
+  readonly autoTargetSwitches?: readonly AutoTargetSwitchPoint[]
+  /** Per-cast manual overrides for AA / auto-NS (legacy compatibility; new plans do not generate). */
   readonly perCastOverrides: readonly PerCastTargetOverride[]
   /** Oil Crab specific config (when bossId === 14). */
   readonly crabConfig?: CrabConfig
@@ -448,6 +462,8 @@ export interface AutoTargetContext {
   readonly conditionResolvedTargetId?: string
   readonly forcedDirective?: ForcedTargetDirective
   readonly phaseDefaultFocus?: Readonly<Record<number, string>>
+  /** Team-wide auto-target switch points (frame-scoped within each phase; reset on phase transition). */
+  readonly autoTargetSwitches?: readonly AutoTargetSwitchPoint[]
   readonly perCastOverride?: PerCastTargetOverride
   /** Expected castId of this attack instance to verify override binding. */
   readonly castId?: string
@@ -458,7 +474,15 @@ export type AutoTargetResolution =
       readonly status: 'resolved'
       readonly phaseIndex: number
       readonly targetId: string
-      readonly source: 'forced_rule' | 'per_cast_override' | 'condition_evidence' | 'phase_focus' | 'unique_legal' | 'primary_target'
+      readonly source:
+        | 'forced_rule'
+        | 'per_cast_override'
+        | 'condition_evidence'
+        | 'auto_target_switch'
+        | 'phase_focus'
+        | 'unique_legal'
+        | 'primary_target'
+        | 'default_order'
       readonly advanceAttackCycle: true
       readonly allowStateTrigger: true
       readonly includeInConfirmedDamage: true

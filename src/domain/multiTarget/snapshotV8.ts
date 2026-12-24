@@ -498,6 +498,84 @@ export function validateSnapshotV8(snapshot: unknown): SnapshotValidationResult 
     })
   }
 
+  const transitions = s.phaseTransitions
+  const startPhase = isNonNegativeSafeInt(s.startingPhaseIndex) ? s.startingPhaseIndex : 0
+
+  if (s.autoTargetSwitches !== undefined) {
+    if (!Array.isArray(s.autoTargetSwitches)) {
+      issues.push({
+        code: 'invalid_auto_target_switches',
+        severity: 'error',
+        message: 'autoTargetSwitches 必须为数组。',
+        path: 'autoTargetSwitches',
+      })
+    } else {
+      const seenSwitchFrames = new Set<number>()
+      for (let i = 0; i < s.autoTargetSwitches.length; i++) {
+        const sw = s.autoTargetSwitches[i]
+        const path = `autoTargetSwitches[${i}]`
+        if (
+          !sw ||
+          typeof sw !== 'object' ||
+          !isNonNegativeSafeInt(sw.frame) ||
+          typeof sw.targetId !== 'string' ||
+          sw.targetId.length === 0
+        ) {
+          issues.push({
+            code: 'corrupted_auto_target_switch',
+            severity: 'error',
+            message: `第 ${i + 1} 条全队普攻目标切换端点格式非法。`,
+            path,
+          })
+          continue
+        }
+        if (seenSwitchFrames.has(sw.frame)) {
+          issues.push({
+            code: 'duplicate_auto_target_switch_frame',
+            severity: 'error',
+            message: `帧 ${sw.frame} 存在重复的普攻目标切换端点。`,
+            path: `${path}.frame`,
+          })
+          continue
+        }
+        seenSwitchFrames.add(sw.frame)
+        const phaseAtSwitch = resolvePhaseAtFrame(startPhase, transitions, sw.frame)
+        const phaseStartFrame =
+          phaseAtSwitch <= startPhase
+            ? 0
+            : (transitions.find((tr) => tr.toPhaseIndex === phaseAtSwitch)?.completeFrame ?? 0)
+        if (sw.frame === phaseStartFrame) {
+          issues.push({
+            code: 'auto_target_switch_at_phase_start',
+            severity: 'error',
+            message: `切换端点 F${sw.frame} 与阶段 P${phaseAtSwitch + 1} 起点同帧，请直接设置阶段起点目标。`,
+            path: `${path}.frame`,
+          })
+          continue
+        }
+        const entry = findTargetInPhase(catalog.bossId, catalog.difficulty, phaseAtSwitch, sw.targetId)
+        if (!entry) {
+          issues.push({
+            code: 'auto_target_switch_target_not_in_phase',
+            severity: 'error',
+            message: `切换端点 F${sw.frame} 目标 ${sw.targetId} 不属于当前阶段 P${phaseAtSwitch + 1}。`,
+            path: `${path}.targetId`,
+          })
+          continue
+        }
+        const elig = evaluateTargetEligibility(entry, 'AA', 'attack', { requireDirectSelectable: true })
+        if (!elig.autoSelectable) {
+          issues.push({
+            code: 'auto_target_switch_target_ineligible',
+            severity: 'error',
+            message: elig.reason ?? `切换端点 F${sw.frame} 目标 ${entry.name} 不可作为普攻/自动 NS 目标。`,
+            path: `${path}.targetId`,
+          })
+        }
+      }
+    }
+  }
+
   if (!Array.isArray(s.events)) {
     issues.push({
       code: 'invalid_events_array',
@@ -509,8 +587,6 @@ export function validateSnapshotV8(snapshot: unknown): SnapshotValidationResult 
   }
 
   const seenEventIds = new Set<string>()
-  const transitions = s.phaseTransitions
-  const startPhase = isNonNegativeSafeInt(s.startingPhaseIndex) ? s.startingPhaseIndex : 0
 
   for (let i = 0; i < s.events.length; i++) {
     const ev = s.events[i]
@@ -820,6 +896,7 @@ export function migrateLegacySnapshotToV8(
       startingPhaseIndex,
       phaseTransitions,
       phaseDefaultFocus: {},
+      autoTargetSwitches: [],
       perCastOverrides: [],
       ...(legacy.crabConfig ? { crabConfig: legacy.crabConfig } : {}),
       events,

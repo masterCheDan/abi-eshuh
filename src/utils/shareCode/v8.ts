@@ -12,6 +12,7 @@ import type { CrabConfig } from '../../domain/oilCrab'
 import type { StudentLane } from '../../types/timeline'
 import type { SquadMode, SquadSlot } from '../../types/squad'
 import type {
+  AutoTargetSwitchPoint,
   PerCastTargetOverride,
   PhaseTransitionEvent,
   SkillInteractionKind,
@@ -50,6 +51,7 @@ export interface MultiTargetSharePayload {
   startingPhaseIndex: number
   phaseTransitions: PhaseTransitionEvent[]
   phaseDefaultFocus: Record<number, string>
+  autoTargetSwitches?: AutoTargetSwitchPoint[]
   perCastOverrides: PerCastTargetOverride[]
   crabConfig?: CrabConfig
 }
@@ -81,6 +83,7 @@ interface V8ExtensionWire {
   sp?: number
   tr?: Array<[number, number]>
   fc?: Record<string, string>
+  sw?: Array<[number, string]>
   ov?: PerCastTargetOverride[]
   ev?: V8EventExtensionWire[]
   cr?: CrabConfig
@@ -277,6 +280,24 @@ export function encodeBytes(
       }
       if (Object.keys(fc).length > 0) wire.fc = fc
     }
+    if (multiTarget.autoTargetSwitches && multiTarget.autoTargetSwitches.length > 0) {
+      const sortedSwitches = [...multiTarget.autoTargetSwitches].sort((a, b) => a.frame - b.frame)
+      const seenFrames = new Set<number>()
+      const swWire: Array<[number, string]> = []
+      for (const item of sortedSwitches) {
+        if (
+          !isNonNegInt(item.frame) ||
+          typeof item.targetId !== 'string' ||
+          item.targetId.length === 0 ||
+          seenFrames.has(item.frame)
+        ) {
+          throw new Error('Invalid autoTargetSwitches in v8 share payload')
+        }
+        seenFrames.add(item.frame)
+        swWire.push([item.frame, item.targetId])
+      }
+      if (swWire.length > 0) wire.sw = swWire
+    }
     if (multiTarget.perCastOverrides.length > 0) {
       wire.ov = multiTarget.perCastOverrides
     }
@@ -373,6 +394,24 @@ export function decodeBytes(bytes: Uint8Array): ImportDataV8 | null {
       }
     }
 
+    const autoTargetSwitches: AutoTargetSwitchPoint[] = []
+    if (wire.sw !== undefined) {
+      if (!Array.isArray(wire.sw)) return null
+      let prevSwitchFrame = -1
+      for (const pair of wire.sw) {
+        if (!Array.isArray(pair) || pair.length !== 2) return null
+        const [frame, targetId] = pair
+        if (
+          typeof frame !== 'number' || !Number.isSafeInteger(frame) || frame <= prevSwitchFrame ||
+          typeof targetId !== 'string' || targetId.length === 0
+        ) {
+          return null
+        }
+        autoTargetSwitches.push({ frame, targetId })
+        prevSwitchFrame = frame
+      }
+    }
+
     const perCastOverrides: PerCastTargetOverride[] = []
     if (wire.ov !== undefined) {
       if (!Array.isArray(wire.ov)) return null
@@ -443,6 +482,7 @@ export function decodeBytes(bytes: Uint8Array): ImportDataV8 | null {
         startingPhaseIndex,
         phaseTransitions,
         phaseDefaultFocus,
+        autoTargetSwitches,
         perCastOverrides,
         ...(crabConfig ? { crabConfig } : {}),
       },

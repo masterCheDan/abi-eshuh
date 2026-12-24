@@ -99,6 +99,7 @@ export const useBossStore = create<BossState>((set, get) => ({
                     crabP2 !== undefined ? [{ toPhaseIndex: 1, completeFrame: crabP2 }] : [],
                 )
             }
+            useMultiTargetStore.getState().reconcileAutoTargetSwitches(bossId, d)
             useMultiTargetStore.getState().reconcilePerCastOverrides(bossId, d)
             const mt = useMultiTargetStore.getState().config
             useTimelineStore.getState().reconcileTargetGroupsForBoss(bossId, d, mt.startingPhaseIndex, mt.phaseTransitions)

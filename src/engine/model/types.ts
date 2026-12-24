@@ -10,6 +10,7 @@ import type { NsSchedulingConfig, NsSchedulingEligibility } from '../../domain/r
 import type { DamageConfig, DamageEstimate } from '../../domain/damage'
 import type { CrabConfig, CrabPart } from '../../domain/oilCrab'
 import type {
+  AutoTargetSwitchPoint,
   PerCastTargetOverride,
   PhaseTransitionEvent,
   SkillInteractionKind,
@@ -76,6 +77,7 @@ export interface BattleEnv {
     startingPhaseIndex: number
     phaseTransitions: readonly PhaseTransitionEvent[]
     phaseDefaultFocus: Readonly<Record<number, string>>
+    autoTargetSwitches?: readonly AutoTargetSwitchPoint[]
     perCastOverrides: readonly PerCastTargetOverride[]
   }
   /** Boss ID (0=无Boss, 仅模拟我方) */

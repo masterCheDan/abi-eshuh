@@ -191,6 +191,7 @@ export function applyPhaseTransitionUpdate(params: {
       }
       const nextTransitions = p2 !== undefined ? [{ toPhaseIndex: 1, completeFrame: p2 }] : []
       mtStore.setPhaseTransitions(nextTransitions)
+      mtStore.reconcileAutoTargetSwitches(bossId, difficulty)
       mtStore.reconcilePerCastOverrides(bossId, difficulty)
       timelineStore.reconcileTargetGroupsForBoss(bossId, difficulty, 0, nextTransitions)
       return
@@ -202,6 +203,7 @@ export function applyPhaseTransitionUpdate(params: {
     }
     const filtered = sorted.filter((tr) => tr.toPhaseIndex > nextStartingPhase)
     mtStore.setPhaseTransitions(filtered)
+    mtStore.reconcileAutoTargetSwitches(bossId, difficulty)
     mtStore.reconcilePerCastOverrides(bossId, difficulty)
     timelineStore.reconcileTargetGroupsForBoss(bossId, difficulty, nextStartingPhase, filtered)
   })

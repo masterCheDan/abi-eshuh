@@ -1,20 +1,27 @@
 /**
- * Generic Phase Transition & Phase Default Focus Panel (Step 2B).
+ * Generic Phase Transition & Team Auto-Target Switching Panel.
  *
  * Rendered inside BossPanel for any boss in the 15-boss catalog:
- * - Starting phase selector (for multi-phase bosses)
- * - Strictly monotonic one-way phase transition completion frames (e.g. Hovercraft P2 @ F900)
- * - Per-phase default focus selector for AA / auto-NS free targeting
+ * - Starting phase selector & strictly monotonic one-way phase transitions (for multi-phase bosses)
+ * - Per-phase team-wide starting target for AA / free auto-NS:
+ *   - 1 legal target -> auto-locked with display name, no selector needed
+ *   - >1 legal targets -> team-wide selector (allows pre-configuring P2) showing which target is auto-locked
+ * - Time-endpoint target switch points (m:ss / seconds / exact 30fps frame), taking effect on release frame
+ *   until the next switch point or reset on phase transition
+ * - Legacy v8 perCastOverrides compatibility: compact one-click clear without per-cast lists/dropdowns
+ * - Oil Crab (Boss 14) reuses its own OilCrabPanel part rules without duplicating auto-target settings
  */
 
 import { useMemo, useState } from 'react'
 import {
   findTargetInPhase,
   getBossDifficultyCatalog,
-  listSelectableTargets,
+  listTeamAutoTargetCandidates,
   resolvePhaseAtFrame,
+  resolvePhaseDefaultAutoTarget,
+  validateAutoTargetSwitchPoint,
   validatePhaseTransitions,
-  type SkillActionKind,
+  type AutoTargetSwitchPoint,
 } from '../../domain/multiTarget'
 import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
 import { OIL_CRAB_BOSS_ID, useOilCrabStore } from '../../stores/useOilCrabStore'
@@ -24,50 +31,39 @@ import {
   setBossStartingPhase,
   upsertBossPhaseTransition,
 } from '../../stores/phaseTransitions'
-import { useSimulationStore } from '../../stores/useSimulationStore'
-import { useStudentStore } from '../../stores/useStudentStore'
-import type { SimulationResult } from '../../engine/model/types'
-import type { StudentDB } from '../../types/student'
+import {
+  formatFramesToTime,
+  parseTimeInputToFrames,
+} from '../timeline/bossMechanicsModel'
 
-const PENDING_AUTO_TARGET_REASONS: ReadonlySet<string> = new Set([
-  'pending_selection',
-  'ambiguous_candidates',
-  'missing_condition_data',
-  'focus_invalid_for_phase_or_skill',
-  'override_binding_mismatch',
-  'override_target_illegal',
-  'no_legal_target',
-])
+function parseExactFrameText(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const num = Number(trimmed)
+  return Number.isSafeInteger(num) && num >= 0 ? num : null
+}
 
 export interface PhaseTargetPanelProps {
   bossId: number
   difficulty: number
   totalFrames: number
-  /** Optional injection for SSR/tests; defaults to live useSimulationStore result. */
-  simulationResult?: SimulationResult | null
-  /** Optional injection for SSR/tests; defaults to live useStudentStore students. */
-  studentsOverride?: StudentDB | null
 }
 
 export function PhaseTargetPanel({
   bossId,
   difficulty,
   totalFrames,
-  simulationResult,
-  studentsOverride,
 }: PhaseTargetPanelProps) {
   const config = useMultiTargetStore((s) => s.config)
   const importNotices = useMultiTargetStore((s) => s.importNotices)
   const setPhaseDefaultFocus = useMultiTargetStore((s) => s.setPhaseDefaultFocus)
-  const upsertPerCastOverride = useMultiTargetStore((s) => s.upsertPerCastOverride)
-  const removePerCastOverride = useMultiTargetStore((s) => s.removePerCastOverride)
+  const upsertAutoTargetSwitch = useMultiTargetStore((s) => s.upsertAutoTargetSwitch)
+  const removeAutoTargetSwitch = useMultiTargetStore((s) => s.removeAutoTargetSwitch)
+  const clearPerCastOverrides = useMultiTargetStore((s) => s.clearPerCastOverrides)
+
   const oilCrabRevision = useOilCrabStore((s) => s.revision)
   const oilCrabByDifficulty = useOilCrabStore((s) => s.byDifficulty)
   const getOilCrabConfig = useOilCrabStore((s) => s.getConfig)
-  const storeSimulation = useSimulationStore((s) => s.result)
-  const storeStudents = useStudentStore((s) => s.students)
-  const simulation = simulationResult !== undefined ? simulationResult : storeSimulation
-  const students = studentsOverride !== undefined ? studentsOverride : storeStudents
 
   const isOilCrab = bossId === OIL_CRAB_BOSS_ID
   const oilCrabConfig = useMemo(() => {
@@ -81,58 +77,19 @@ export function PhaseTargetPanel({
     [bossId, difficulty, config, oilCrabConfig],
   )
 
+  const safeTotalFrames = Math.max(0, Math.round(totalFrames))
+
+  // Phase transition add form
   const [newFrame, setNewFrame] = useState('900')
   const [transitionError, setTransitionError] = useState<string | null>(null)
-  const [showAllPending, setShowAllPending] = useState(false)
 
-  const pendingAutoCasts = useMemo(() => {
-    if (!simulation) return []
-    const items: Array<{
-      castId: string
-      studentId: number
-      action: SkillActionKind
-      frame: number
-      phaseIndex: number
-      reason: string
-    }> = []
-    const seen = new Set<string>()
-    for (const aa of simulation.normalAttackLedger ?? []) {
-      if (!aa.damageIncompleteReason || !PENDING_AUTO_TARGET_REASONS.has(aa.damageIncompleteReason)) continue
-      const castId = aa.castId ?? `aa_${aa.issuerId}_f${aa.frame}`
-      if (seen.has(castId)) continue
-      seen.add(castId)
-      items.push({
-        castId,
-        studentId: aa.issuerId,
-        action: 'AA',
-        frame: aa.frame,
-        phaseIndex: aa.lockedPhaseIndex ?? resolvePhaseAtFrame(effective.startingPhaseIndex, effective.phaseTransitions, aa.frame),
-        reason: aa.damageIncompleteReason,
-      })
-    }
-    for (const eff of simulation.effectLedger) {
-      if (!eff.damageIncompleteReason || !PENDING_AUTO_TARGET_REASONS.has(eff.damageIncompleteReason)) continue
-      if (eff.skillRef.kind !== 'public' && eff.skillRef.kind !== 'gear_public') continue
-      const actionLog = eff.actionId
-        ? simulation.actionLogs.find((log) => log.recordId === eff.actionId)
-        : undefined
-      const castId = eff.castId ?? actionLog?.sourceEventId
-      if (!castId || seen.has(castId)) continue
-      seen.add(castId)
-      const castFrame = actionLog?.startFrame ?? eff.frame
-      items.push({
-        castId,
-        studentId: eff.issuerId,
-        action: 'NS',
-        frame: castFrame,
-        phaseIndex: eff.lockedPhaseIndex ?? resolvePhaseAtFrame(effective.startingPhaseIndex, effective.phaseTransitions, castFrame),
-        reason: eff.damageIncompleteReason,
-      })
-    }
-    return items.sort((a, b) => a.frame - b.frame)
-  }, [simulation, effective.startingPhaseIndex, effective.phaseTransitions])
-
-  const visiblePendingAutoCasts = showAllPending ? pendingAutoCasts : pendingAutoCasts.slice(0, 20)
+  // Auto-target switch point add/edit form
+  const [switchTimeText, setSwitchTimeText] = useState('')
+  const [switchFrameText, setSwitchFrameText] = useState('')
+  const [switchLastEdited, setSwitchLastEdited] = useState<'time' | 'frame'>('time')
+  const [switchTargetId, setSwitchTargetId] = useState('')
+  const [editingSwitchFrame, setEditingSwitchFrame] = useState<number | null>(null)
+  const [switchError, setSwitchError] = useState<string | null>(null)
 
   const catalog = useMemo(
     () => getBossDifficultyCatalog(bossId, difficulty),
@@ -147,6 +104,19 @@ export function PhaseTargetPanel({
       effective.phaseTransitions,
     )
   }, [catalog, effective.startingPhaseIndex, effective.phaseTransitions])
+
+  const phaseAutoTargetInfo = useMemo(() => {
+    if (!catalog || isOilCrab) return []
+    return catalog.phases.map((phase) => ({
+      phase,
+      defaultInfo: resolvePhaseDefaultAutoTarget(bossId, difficulty, phase.phaseIndex),
+    }))
+  }, [catalog, isOilCrab, bossId, difficulty])
+
+  const hasAnyMultiTargetPhase = useMemo(
+    () => phaseAutoTargetInfo.some((item) => (item.defaultInfo?.legalEntries.length ?? 0) > 1),
+    [phaseAutoTargetInfo],
+  )
 
   if (!catalog) return null
 
@@ -168,14 +138,14 @@ export function PhaseTargetPanel({
     const err = upsertBossPhaseTransition({
       bossId,
       difficulty,
-      totalFrames,
+      totalFrames: safeTotalFrames,
       toPhaseIndex: nextAvailablePhase.phaseIndex,
       completeFrame: frame,
     })
     if (err) {
       setTransitionError(
         err.code === 'out_of_range'
-          ? `转场完成帧需在 0 — ${totalFrames} 范围内`
+          ? `转场完成帧需在 0 — ${safeTotalFrames} 范围内`
           : err.code === 'transition_start_out_of_range'
             ? err.durationFrames > 0
               ? `已保留原转场时长 ${err.durationFrames}F，完成帧不能早于 ${err.minCompleteFrame}F（否则开始帧早于 0）`
@@ -189,6 +159,110 @@ export function PhaseTargetPanel({
     setTransitionError(null)
   }
 
+  // Draft frame & legal targets for switch point form
+  const parsedDraftFrame =
+    switchLastEdited === 'frame'
+      ? parseExactFrameText(switchFrameText)
+      : parseTimeInputToFrames(switchTimeText)
+  const previewPhaseIndex = resolvePhaseAtFrame(
+    effective.startingPhaseIndex,
+    effective.phaseTransitions,
+    parsedDraftFrame ?? 0,
+  )
+  const previewPhaseDef = catalog.phases.find((p) => p.phaseIndex === previewPhaseIndex) ?? catalog.phases[0]
+  const previewCandidates = isOilCrab
+    ? []
+    : listTeamAutoTargetCandidates(bossId, difficulty, previewPhaseIndex)
+  const effectiveSwitchTargetId = previewCandidates.some((c) => c.id === switchTargetId)
+    ? switchTargetId
+    : (previewCandidates[0]?.id ?? '')
+
+  const handleSwitchTimeChange = (value: string) => {
+    const parsed = parseTimeInputToFrames(value)
+    setSwitchTimeText(value)
+    setSwitchFrameText(parsed != null ? String(parsed) : (value.trim() === '' ? '' : switchFrameText))
+    setSwitchLastEdited('time')
+    setSwitchError(null)
+  }
+
+  const handleSwitchFrameChange = (value: string) => {
+    const parsed = parseExactFrameText(value)
+    setSwitchFrameText(value)
+    setSwitchTimeText(parsed != null ? formatFramesToTime(parsed) : (value.trim() === '' ? '' : switchTimeText))
+    setSwitchLastEdited('frame')
+    setSwitchError(null)
+  }
+
+  const resetSwitchForm = () => {
+    setSwitchTimeText('')
+    setSwitchFrameText('')
+    setSwitchLastEdited('time')
+    setSwitchTargetId('')
+    setEditingSwitchFrame(null)
+    setSwitchError(null)
+  }
+
+  const handleSubmitSwitch = () => {
+    const frame =
+      switchLastEdited === 'frame'
+        ? parseExactFrameText(switchFrameText)
+        : parseTimeInputToFrames(switchTimeText)
+    if (frame == null) {
+      setSwitchError(
+        switchLastEdited === 'frame'
+          ? '切换帧必须为非负整数（30fps）'
+          : '请输入有效时间（分:秒 或 秒）',
+      )
+      return
+    }
+
+    const targetId = effectiveSwitchTargetId
+
+    const err = validateAutoTargetSwitchPoint({
+      bossId,
+      difficulty,
+      totalFrames: safeTotalFrames,
+      startingPhaseIndex: effective.startingPhaseIndex,
+      phaseTransitions: effective.phaseTransitions,
+      existingSwitches: config.autoTargetSwitches,
+      frame,
+      targetId,
+      editingOriginalFrame: editingSwitchFrame,
+    })
+
+    if (err) {
+      if (err.code === 'out_of_range') {
+        setSwitchError(`切换时间需在 0:00 — ${formatFramesToTime(err.totalFrames)}（0 — ${err.totalFrames}F）范围内`)
+      } else if (err.code === 'phase_start_frame') {
+        const phaseCode = catalog.phases.find((p) => p.phaseIndex === err.phaseIndex)?.code ?? `P${err.phaseIndex + 1}`
+        setSwitchError(`F${err.frame}（${formatFramesToTime(err.frame)}）与 ${phaseCode} 阶段起点同帧，请直接修改上方「${phaseCode} 起点目标」`)
+      } else if (err.code === 'single_target_phase') {
+        const phaseCode = catalog.phases.find((p) => p.phaseIndex === err.phaseIndex)?.code ?? `P${err.phaseIndex + 1}`
+        setSwitchError(`${phaseCode} 仅 1 个合法目标（已自动锁定：${err.lockedTargetName}），无需新增切换端点`)
+      } else if (err.code === 'duplicate_frame') {
+        setSwitchError(`F${err.frame}（${formatFramesToTime(err.frame)}）已存在切换端点，不能重复`)
+      } else if (err.code === 'illegal_target') {
+        const phaseCode = catalog.phases.find((p) => p.phaseIndex === err.phaseIndex)?.code ?? `P${err.phaseIndex + 1}`
+        setSwitchError(`所选目标在 ${phaseCode} 中不是合法的普攻/自动 NS 目标`)
+      } else {
+        setSwitchError('切换时间无效')
+      }
+      return
+    }
+
+    upsertAutoTargetSwitch({ frame, targetId }, editingSwitchFrame ?? undefined)
+    resetSwitchForm()
+  }
+
+  const handleStartEditSwitch = (sw: AutoTargetSwitchPoint) => {
+    setEditingSwitchFrame(sw.frame)
+    setSwitchFrameText(String(sw.frame))
+    setSwitchTimeText(formatFramesToTime(sw.frame))
+    setSwitchLastEdited('frame')
+    setSwitchTargetId(sw.targetId)
+    setSwitchError(null)
+  }
+
   return (
     <div
       className="rounded-lg border p-2.5 space-y-2"
@@ -197,7 +271,7 @@ export function PhaseTargetPanel({
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-          阶段转场与普攻焦点
+          阶段转场与全队普攻目标
         </span>
         <span className="text-[9px] font-mono" style={{ color: 'var(--text-muted)' }}>
           {catalog.phases.length} 阶段
@@ -265,7 +339,7 @@ export function PhaseTargetPanel({
                       <input
                         type="number"
                         min={0}
-                        max={totalFrames}
+                        max={safeTotalFrames}
                         aria-label={`进入 P${tr.toPhaseIndex + 1} 完成帧`}
                         value={tr.completeFrame}
                         onChange={(e) => {
@@ -274,14 +348,14 @@ export function PhaseTargetPanel({
                             const err = upsertBossPhaseTransition({
                               bossId,
                               difficulty,
-                              totalFrames,
+                              totalFrames: safeTotalFrames,
                               toPhaseIndex: tr.toPhaseIndex,
                               completeFrame: f,
                             })
                             if (err) {
                               setTransitionError(
                                 err.code === 'out_of_range'
-                                  ? `转场完成帧需在 0 — ${totalFrames} 范围内`
+                                  ? `转场完成帧需在 0 — ${safeTotalFrames} 范围内`
                                   : err.code === 'transition_start_out_of_range'
                                     ? err.durationFrames > 0
                                       ? `已保留原转场时长 ${err.durationFrames}F，完成帧不能早于 ${err.minCompleteFrame}F（否则开始帧早于 0）`
@@ -333,7 +407,7 @@ export function PhaseTargetPanel({
               <input
                 type="number"
                 min={0}
-                max={totalFrames}
+                max={safeTotalFrames}
                 aria-label="新增转场完成帧"
                 value={newFrame}
                 onChange={(e) => setNewFrame(e.target.value)}
@@ -374,170 +448,315 @@ export function PhaseTargetPanel({
         </div>
       )}
 
-      {/* 各阶段默认普攻/自动NS焦点 */}
-      <div className="space-y-1 pt-1 border-t" style={{ borderColor: 'var(--border-light)' }}>
-        <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-          阶段默认焦点（普攻 / 自动 NS 自由选敌）
-        </div>
-        {catalog.phases.map((phase) => {
-          const aaCandidates = listSelectableTargets(bossId, difficulty, phase.phaseIndex, {
-            action: 'AA',
-            interaction: 'attack',
-            factions: ['enemy', 'device'],
-            includeUnverifiedForManual: false,
-            requireDirectSelectable: true,
-          })
-          const currentFocus = config.phaseDefaultFocus[phase.phaseIndex] ?? ''
-          return (
-            <div key={phase.phaseIndex} className="flex items-center justify-between gap-2 text-[10px]">
-              <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
-                {phase.code} · {phase.name}
-              </span>
-              <select
-                aria-label={`${phase.code} 默认焦点`}
-                value={currentFocus}
-                onChange={(e) => setPhaseDefaultFocus(phase.phaseIndex, e.target.value || undefined)}
-                className="rounded border px-1.5 py-0.5 text-[10px] max-w-[160px]"
-                style={{
-                  background: 'var(--bg-surface)',
-                  color: 'var(--text-primary)',
-                  borderColor: 'var(--border)',
-                }}
-              >
-                <option value="">自动（唯一/主目标）</option>
-                {aaCandidates.map(({ entry }) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )
-        })}
-      </div>
-
-      {/* 待指定普攻 / 自动 NS 逐次纠正渠道 */}
-      {(pendingAutoCasts.length > 0 || config.perCastOverrides.length > 0) && (
+      {/* 油桶蟹沿用已有合法部位规则，不产生重复的普攻焦点/切换设置 */}
+      {isOilCrab ? (
         <div
-          className="space-y-1.5 pt-1.5 border-t"
-          style={{ borderColor: 'var(--border-light)' }}
-          data-testid="pending-auto-target-overrides"
+          className="pt-1 border-t text-[10px]"
+          style={{ borderColor: 'var(--border-light)', color: 'var(--text-muted)' }}
+          data-testid="oil-crab-auto-target-note"
         >
-          <div className="flex items-center justify-between gap-2 text-[9.5px]">
-            <span style={{ color: 'var(--text-muted)' }}>
-              普攻 / 自动 NS 逐次目标指定
-            </span>
-            {pendingAutoCasts.length > 0 && (
-              <span
-                className="px-1 py-px rounded font-semibold"
-                style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
-              >
-                {pendingAutoCasts.length} 项待指定
-              </span>
-            )}
-          </div>
-
-          {visiblePendingAutoCasts.map((item) => {
-            const candidates = listSelectableTargets(bossId, difficulty, item.phaseIndex, {
-              action: item.action,
-              interaction: 'attack',
-              factions: ['enemy', 'device'],
-              includeUnverifiedForManual: true,
-              requireDirectSelectable: true,
-            })
-            const studentName = students?.[String(item.studentId)]?.Name ?? `#${item.studentId}`
-            return (
-              <div
-                key={item.castId}
-                className="flex items-center justify-between gap-1.5 rounded px-1.5 py-1 text-[10px]"
-                style={{ background: 'var(--bg-control)' }}
-              >
-                <span className="truncate" style={{ color: 'var(--text-primary)' }}>
-                  <span className="font-mono text-[9.5px]" style={{ color: 'var(--accent)' }}>
-                    F{item.frame}
-                  </span>{' '}
-                  {studentName} · {item.action} (P{item.phaseIndex + 1})
-                </span>
-                <select
-                  aria-label={`指定 ${studentName} F${item.frame} ${item.action} 目标`}
-                  value=""
-                  onChange={(e) => {
-                    const targetId = e.target.value
-                    if (!targetId) return
-                    upsertPerCastOverride({
-                      castId: item.castId,
-                      studentId: item.studentId,
-                      action: item.action,
-                      interaction: 'attack',
-                      frame: item.frame,
-                      phaseIndex: item.phaseIndex,
-                      groups: [{ targetId }],
-                    })
-                  }}
-                  className="rounded border px-1 py-0.5 text-[10px] max-w-[130px]"
-                  style={{
-                    background: 'var(--bg-surface)',
-                    color: 'var(--text-primary)',
-                    borderColor: 'var(--border)',
-                  }}
-                >
-                  <option value="">选择目标...</option>
-                  {candidates.map(({ entry }) => (
-                    <option key={entry.id} value={entry.id}>
-                      {entry.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )
-          })}
-
-          {pendingAutoCasts.length > 20 && (
-            <button
-              type="button"
-              onClick={() => setShowAllPending((prev) => !prev)}
-              className="w-full rounded border py-0.5 text-[10px] font-medium"
-              style={{
-                background: 'var(--bg-surface)',
-                borderColor: 'var(--border)',
-                color: 'var(--accent)',
-              }}
-            >
-              {showAllPending
-                ? `收起（仅显示前 20 / 共 ${pendingAutoCasts.length} 项）`
-                : `展开全部待指定项（剩余 ${pendingAutoCasts.length - 20} / 共 ${pendingAutoCasts.length} 项）`}
-            </button>
-          )}
-
-          {config.perCastOverrides.length > 0 && (
-            <div className="space-y-1">
-              {config.perCastOverrides.map((ov) => {
-                const studentName = students?.[String(ov.studentId)]?.Name ?? `#${ov.studentId}`
-                const targetId = ov.groups[0]?.targetId ?? ''
-                const targetName =
-                  findTargetInPhase(bossId, difficulty, ov.phaseIndex, targetId)?.name ?? targetId
+          全队普攻与自动 NS 目标沿用下方油桶蟹机制面板中的合法部位规则。
+        </div>
+      ) : (
+        <>
+          {/* 各阶段起点全队目标（普攻 / 自由选敌自动 NS） */}
+          <div
+            className="space-y-1 pt-1 border-t"
+            style={{ borderColor: 'var(--border-light)' }}
+            data-testid="phase-start-targets"
+          >
+            <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+              阶段起点目标（全队普攻 / 自由选敌自动 NS）
+            </div>
+            {phaseAutoTargetInfo.map(({ phase, defaultInfo }) => {
+              if (!defaultInfo) {
                 return (
-                  <div
-                    key={ov.castId}
-                    className="flex items-center justify-between gap-1.5 rounded px-1.5 py-0.5 text-[10px]"
-                    style={{ background: 'var(--accent-soft)' }}
-                  >
-                    <span className="truncate" style={{ color: 'var(--text-primary)' }}>
-                      F{ov.frame} {studentName} {ov.action} → <strong>{targetName}</strong>
+                  <div key={phase.phaseIndex} className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                      {phase.code} · {phase.name}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => removePerCastOverride(ov.castId)}
-                      className="text-red-400 px-1"
-                      title="移除此逐次指定"
-                    >
-                      ✕
-                    </button>
+                    <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      无合法目标
+                    </span>
                   </div>
                 )
-              })}
+              }
+
+              // 唯一合法目标：自动锁定并显示名称，无需操作
+              if (defaultInfo.legalEntries.length === 1) {
+                return (
+                  <div
+                    key={phase.phaseIndex}
+                    className="flex items-center justify-between gap-2 text-[10px]"
+                    data-testid={`phase-single-lock-${phase.phaseIndex}`}
+                  >
+                    <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                      {phase.code} · {phase.name}
+                    </span>
+                    <span
+                      className="rounded px-1.5 py-0.5 text-[10px] font-medium truncate max-w-[170px]"
+                      style={{ background: 'var(--bg-control)', color: 'var(--text-primary)' }}
+                    >
+                      自动锁定：{defaultInfo.entry.name}
+                    </span>
+                  </div>
+                )
+              }
+
+              const currentFocus = config.phaseDefaultFocus[phase.phaseIndex] ?? ''
+              return (
+                <div key={phase.phaseIndex} className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                    {phase.code} · {phase.name}
+                  </span>
+                  <select
+                    aria-label={`${phase.code} 起点目标`}
+                    value={currentFocus}
+                    onChange={(e) => setPhaseDefaultFocus(phase.phaseIndex, e.target.value || undefined)}
+                    className="rounded border px-1.5 py-0.5 text-[10px] max-w-[175px]"
+                    style={{
+                      background: 'var(--bg-surface)',
+                      color: 'var(--text-primary)',
+                      borderColor: 'var(--border)',
+                    }}
+                  >
+                    <option value="">自动（{defaultInfo.entry.name}）</option>
+                    {defaultInfo.legalEntries.map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {entry.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )
+            })}
+          </div>
+
+          {/* 时间端点目标切换（仅在存在多合法目标阶段或已有端点时展示） */}
+          {(hasAnyMultiTargetPhase || config.autoTargetSwitches.length > 0) && (
+            <div
+              className="space-y-1.5 pt-1.5 border-t"
+              style={{ borderColor: 'var(--border-light)' }}
+              data-testid="auto-target-switches"
+            >
+              <div className="flex items-center justify-between gap-2 text-[9.5px]">
+                <span style={{ color: 'var(--text-muted)' }}>
+                  时间端点目标切换（当帧生效，转场重置）
+                </span>
+                <span className="font-mono text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                  {config.autoTargetSwitches.length} 个端点
+                </span>
+              </div>
+
+              {/* 添加 / 编辑切换端点表单 */}
+              <div
+                className="rounded border p-1.5 space-y-1.5"
+                style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+              >
+                <div className="grid grid-cols-2 gap-1.5">
+                  <label className="flex flex-col gap-0.5 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                    <span>时间（分:秒 / 秒）</span>
+                    <input
+                      type="text"
+                      aria-label="切换端点时间"
+                      value={switchTimeText}
+                      placeholder="0:10 / 10"
+                      onChange={(e) => handleSwitchTimeChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSubmitSwitch()
+                      }}
+                      className="rounded border px-1.5 py-0.5 text-[10px] font-mono"
+                      style={{
+                        background: 'var(--bg-surface-alt)',
+                        color: 'var(--text-primary)',
+                        borderColor: 'var(--border)',
+                      }}
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                    <span>精确帧（30fps）</span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      aria-label="切换端点帧"
+                      value={switchFrameText}
+                      placeholder="300"
+                      onChange={(e) => handleSwitchFrameChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') handleSubmitSwitch()
+                      }}
+                      className="rounded border px-1.5 py-0.5 text-[10px] font-mono"
+                      style={{
+                        background: 'var(--bg-surface-alt)',
+                        color: 'var(--text-primary)',
+                        borderColor: 'var(--border)',
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="text-[9.5px] font-mono px-1.5 py-0.5 rounded shrink-0"
+                    style={{ background: 'var(--bg-control)', color: 'var(--text-secondary)' }}
+                  >
+                    {previewPhaseDef?.code ?? `P${previewPhaseIndex + 1}`}
+                  </span>
+                  {previewCandidates.length === 1 ? (
+                    <span
+                      className="flex-1 min-w-0 text-[10px] truncate"
+                      style={{ color: 'var(--text-muted)' }}
+                      data-testid="switch-single-target-hint"
+                    >
+                      已自动锁定：{previewCandidates[0].name}（无需新增端点，可输入多目标阶段时间）
+                    </span>
+                  ) : (
+                    <select
+                      aria-label="切换端点目标"
+                      value={effectiveSwitchTargetId}
+                      onChange={(e) => {
+                        setSwitchTargetId(e.target.value)
+                        setSwitchError(null)
+                      }}
+                      disabled={previewCandidates.length === 0}
+                      className="flex-1 min-w-0 rounded border px-1.5 py-0.5 text-[10px]"
+                      style={{
+                        background: 'var(--bg-surface-alt)',
+                        color: 'var(--text-primary)',
+                        borderColor: 'var(--border)',
+                      }}
+                    >
+                      {previewCandidates.map((entry) => (
+                        <option key={entry.id} value={entry.id}>
+                          {entry.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  {editingSwitchFrame !== null && (
+                    <button
+                      type="button"
+                      onClick={resetSwitchForm}
+                      className="rounded border px-1.5 py-0.5 text-[10px]"
+                      style={{
+                        background: 'var(--bg-control)',
+                        borderColor: 'var(--border)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      取消
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleSubmitSwitch}
+                    disabled={previewCandidates.length <= 1}
+                    className="rounded border px-2 py-0.5 text-[10px] font-medium shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                    style={{
+                      background: 'var(--accent-soft)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    {editingSwitchFrame !== null ? '保存端点' : '+ 添加端点'}
+                  </button>
+                </div>
+
+                {switchError && (
+                  <div
+                    role="alert"
+                    className="rounded px-1.5 py-1 text-[10px]"
+                    style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
+                  >
+                    {switchError}
+                  </div>
+                )}
+              </div>
+
+              {/* 仅展示用户添加的切换端点 */}
+              {config.autoTargetSwitches.length > 0 && (
+                <div className="space-y-1">
+                  {config.autoTargetSwitches.map((sw) => {
+                    const phaseIdx = resolvePhaseAtFrame(
+                      effective.startingPhaseIndex,
+                      effective.phaseTransitions,
+                      sw.frame,
+                    )
+                    const phaseCode = catalog.phases.find((p) => p.phaseIndex === phaseIdx)?.code ?? `P${phaseIdx + 1}`
+                    const targetName =
+                      findTargetInPhase(bossId, difficulty, phaseIdx, sw.targetId)?.name ?? sw.targetId
+                    const isEditing = editingSwitchFrame === sw.frame
+                    return (
+                      <div
+                        key={sw.frame}
+                        className="flex items-center justify-between gap-1.5 rounded px-1.5 py-1 text-[10px]"
+                        style={{
+                          background: isEditing ? 'var(--accent-soft)' : 'var(--bg-control)',
+                        }}
+                      >
+                        <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+                          <span className="font-mono font-semibold" style={{ color: 'var(--accent)' }}>
+                            {formatFramesToTime(sw.frame)}
+                          </span>{' '}
+                          <span className="font-mono text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                            (F{sw.frame} · {phaseCode})
+                          </span>{' '}
+                          → <strong>{targetName}</strong>
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditSwitch(sw)}
+                            className="px-1 text-[10px]"
+                            style={{ color: 'var(--accent)' }}
+                            title="编辑此端点"
+                          >
+                            编辑
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (editingSwitchFrame === sw.frame) resetSwitchForm()
+                              removeAutoTargetSwitch(sw.frame)
+                            }}
+                            className="text-red-400 px-1"
+                            title="删除此端点"
+                          >
+                            ✕
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
             </div>
           )}
+        </>
+      )}
+
+      {/* 兼容旧 v8 分享码历史逐次覆盖：仅提供一键清除，不逐条列出 */}
+      {config.perCastOverrides.length > 0 && (
+        <div
+          className="flex items-center justify-between gap-2 pt-1.5 border-t text-[10px]"
+          style={{ borderColor: 'var(--border-light)' }}
+          data-testid="legacy-per-cast-overrides-banner"
+        >
+          <span style={{ color: 'var(--text-muted)' }}>
+            含 {config.perCastOverrides.length} 条历史逐次覆盖
+          </span>
+          <button
+            type="button"
+            onClick={clearPerCastOverrides}
+            className="rounded border px-1.5 py-0.5 text-[10px]"
+            style={{
+              background: 'var(--bg-control)',
+              borderColor: 'var(--border)',
+              color: 'var(--danger)',
+            }}
+          >
+            清除历史覆盖
+          </button>
         </div>
       )}
     </div>

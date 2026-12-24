@@ -434,6 +434,7 @@ export class NormalAttackDamageTracker {
         interaction: 'attack',
         condition: 'free',
         phaseDefaultFocus: mt?.phaseDefaultFocus,
+        autoTargetSwitches: mt?.autoTargetSwitches,
         perCastOverride,
         castId,
       })
