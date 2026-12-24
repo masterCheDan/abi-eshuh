@@ -26,7 +26,6 @@ import {
 import { usePlanHistoryStore, withHistorySuspended } from '../../stores/usePlanHistoryStore'
 import { usePlansStore } from '../../stores/usePlansStore'
 import {
-  canStudentAutoAttackEnemy,
   resolveAutoTarget,
   resolvePhaseDefaultAutoTarget,
   validateAutoTargetSwitchPoint,
@@ -496,18 +495,11 @@ describe('team-wide auto-target (AA & free auto-NS) starting target & switch poi
     expect(exHits.every((e) => e.targetCatalogId === 'hovercraft_ship')).toBe(true)
   })
 
-  it('isolates per-student targets & same-frame switches across AA, automatic NS, real automatic offensive SS, and auto-attacking SPECIAL', () => {
+  it('isolates per-student targets & same-frame switches across AA, automatic NS, real automatic offensive SS, and keeps pure healer automatic ally heal unaffected', () => {
     const aru = structuredClone(studentsDb['10000']) // STRIKER: AA + periodic auto NS
     const ssAttacker = structuredClone(studentsDb['10084']) // STRIKER: AA + real automatic offensive SS (rule: 'attack')
     const karin = structuredClone(studentsDb['20001']) // SPECIAL: auto-attacking offensive NS
-    const himari = structuredClone(studentsDb['20020']) // SPECIAL: NS deals Damage + Enemy debuff
-    const serina = structuredClone(studentsDb['26003']) // SPECIAL: pure ally healer (non-attacking)
-
-    expect(canStudentAutoAttackEnemy(aru)).toBe(true)
-    expect(canStudentAutoAttackEnemy(ssAttacker)).toBe(true)
-    expect(canStudentAutoAttackEnemy(karin)).toBe(true)
-    expect(canStudentAutoAttackEnemy(himari)).toBe(true)
-    expect(canStudentAutoAttackEnemy(serina)).toBe(false)
+    const serina = structuredClone(studentsDb['26003']) // SPECIAL: pure ally healer (automatic Heal NS)
 
     const squad = [aru, ssAttacker, karin, serina]
     const students = new Map<number, Student>(squad.map((s) => [s.Id, s]))
@@ -516,6 +508,7 @@ describe('team-wide auto-target (AA & free auto-NS) starting target & switch poi
     slots[0] = { ...slots[0], starLevel: 5, uniqueWeaponLevel: 3, gearLevel: 2 }
     slots[1] = { ...slots[1], starLevel: 5, uniqueWeaponLevel: 3, gearLevel: 1 }
     slots[2] = { ...slots[2], starLevel: 5, uniqueWeaponLevel: 3, gearLevel: 2 }
+    slots[3] = { ...slots[3], starLevel: 5, uniqueWeaponLevel: 0, gearLevel: 0 }
 
     const damage = defaultDamageConfig()
     damage.enabled = true
@@ -524,7 +517,8 @@ describe('team-wide auto-target (AA & free auto-NS) starting target & switch poi
     const nsScheduling = {
       enabled: true,
       ruleVersion: 2,
-      nsModes: ['automatic' as const, 'manual' as const, 'automatic' as const, 'manual' as const],
+      nsModes: ['automatic' as const, 'manual' as const, 'automatic' as const, 'automatic' as const],
+      nsTargets: [undefined, undefined, undefined, [aru.Id]],
     }
 
     const res = runSimulation({
@@ -546,6 +540,9 @@ describe('team-wide auto-target (AA & free auto-NS) starting target & switch poi
           [aru.Id]: { 0: 'kaiten_black' },
           [ssAttacker.Id]: { 0: 'kaiten_green' },
           [karin.Id]: { 0: 'kaiten_yellow' },
+          // Even when a pure healer SPECIAL has an enemy starting target + switch point configured,
+          // her automatic ally-healing NS must remain completely unaffected
+          [serina.Id]: { 0: 'kaiten_pink' },
         },
         autoTargetSwitches: [
           // Same frame (F300), two different students switch to different targets independently
@@ -553,6 +550,8 @@ describe('team-wide auto-target (AA & free auto-NS) starting target & switch poi
           { frame: 300, targetId: 'kaiten_red', studentId: ssAttacker.Id },
           // Karin (SPECIAL) switches independently at F600 without affecting Strikers
           { frame: 600, targetId: 'kaiten_black', studentId: karin.Id },
+          // Serina (pure healer SPECIAL) can also hold a switch point without affecting her ally heal
+          { frame: 900, targetId: 'kaiten_green', studentId: serina.Id },
         ],
         perCastOverrides: [],
       },
@@ -616,6 +615,13 @@ describe('team-wide auto-target (AA & free auto-NS) starting target & switch poi
     expect(karinNs.every((e) => e.damage?.status === 'estimated' && !e.damageIncompleteReason)).toBe(true)
     expect(karinNsP1.every((e) => e.targetCatalogId === 'kaiten_black')).toBe(true)
     expect(karinNsP2.every((e) => e.targetCatalogId === 'kaiten_mk0')).toBe(true)
+
+    // 6. Serina (pure healer SPECIAL) automatic ally-healing NS still heals ally student and is untouched by her enemy target/switch config
+    const serinaHeals = res.effectLedger.filter(
+      (e) => e.issuerId === serina.Id && e.effectType === 'Heal',
+    )
+    expect(serinaHeals.length).toBeGreaterThan(0)
+    expect(serinaHeals.every((e) => e.targetId === aru.Id && e.targetCatalogId === undefined)).toBe(true)
   })
 
   it('preserves legacy team-wide focus/switches for uncustomized students while allowing personal overrides', () => {

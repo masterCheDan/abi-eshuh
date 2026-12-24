@@ -8,7 +8,6 @@
 
 import bossesJson from '../../data/bosses.min.json'
 import type { BossData, BossUnitTarget } from '../../types/boss'
-import type { SkillEffect, Student } from '../../types/student'
 import { evaluateTargetEligibility, findTargetInPhase, listSelectableTargets } from './catalog'
 import { resolvePhaseAtFrame } from './snapshotV8'
 import type {
@@ -115,28 +114,6 @@ function pickBestDefaultEntry(
  * Lists all confirmed legal direct-selectable targets for team-wide AA / free attack auto-NS
  * in the given boss/difficulty/phase.
  */
-function effectTargetsEnemy(effect: SkillEffect): boolean {
-  if (effect.Type === 'Damage' || effect.Type === 'DamageDebuff') return true
-  const t = effect.Target
-  if (t === 'Enemy') return true
-  return Array.isArray(t) && t.includes('Enemy')
-}
-
-/**
- * Returns true if the student can automatically attack enemies during battle:
- * - All Main (STRIKER) students perform normal attacks (AA) and may also have auto NS/SS.
- * - Support (SPECIAL) students whose NS (P / G) or SS (EP) has enemy-targeting/damage effects.
- */
-export function canStudentAutoAttackEnemy(student: Student): boolean {
-  if (student.SquadType === 'Main') return true
-  const autoEffects: SkillEffect[] = [
-    ...(student.Skills?.P?.Effects ?? []),
-    ...(student.Skills?.G?.Effects ?? []),
-    ...(student.Skills?.EP?.Effects ?? []),
-  ]
-  return autoEffects.some(effectTargetsEnemy)
-}
-
 export function listTeamAutoTargetCandidates(
   bossId: number,
   difficulty: number,

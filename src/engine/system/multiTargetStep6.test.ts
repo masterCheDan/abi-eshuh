@@ -650,11 +650,13 @@ describe('Step 6 · UI SSR & Real Engine-to-UI Pending AA/NS Override Integratio
     }
 
     const karin = structuredClone(REAL_STUDENTS['20001'])
+    const serina = structuredClone(REAL_STUDENTS['26003'])
     const savedSquadSlots = structuredClone(useSquadStore.getState().config.slots)
     try {
       useSquadStore.getState().setModeConfig('normal')
       useSquadStore.getState().assignSlotConfig(0, haruna)
       useSquadStore.getState().assignSlotConfig(4, karin)
+      useSquadStore.getState().assignSlotConfig(5, serina)
       useMultiTargetStore.getState().reset()
       const html = renderPanelSsr({
         bossId: 5,
@@ -666,6 +668,10 @@ describe('Step 6 · UI SSR & Real Engine-to-UI Pending AA/NS Override Integratio
       expect(html).toContain('phase-start-targets')
       expect(html).toContain(haruna.Name)
       expect(html).toContain(karin.Name)
+      expect(html).toContain(serina.Name)
+      expect(html).toContain(`phase-0-student-${serina.Id}`)
+      expect(html).toContain(`aria-label="P1 ${serina.Name} 起点目标"`)
+      expect(html).toContain(`<option value="${serina.Id}">${serina.Name} (SP)</option>`)
       expect(html).toContain('自动（回转者-红）')
       expect(html).toContain('auto-target-switches')
       expect(html).toContain('aria-label="切换端点学生"')

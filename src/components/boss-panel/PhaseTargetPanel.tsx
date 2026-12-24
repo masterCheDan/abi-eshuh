@@ -5,7 +5,7 @@
  * - Starting phase selector & strictly monotonic one-way phase transitions (for multi-phase bosses)
  * - Per-student per-phase primary attack target for AA / auto-NS / automatic offensive SS:
  *   - 1 legal target -> auto-locked with display name, no per-student dropdown needed
- *   - >1 legal targets -> lists each assigned auto-attacking student (all STRIKER + auto-attacking SPECIAL)
+ *   - >1 legal targets -> lists every assigned student in the squad (all STRIKER and SPECIAL)
  *     with independent phase-start target selector (allows pre-configuring P2)
  * - Per-student time-endpoint target switch points (m:ss / seconds / exact 30fps frame):
  *   - Different students may switch on the same frame; same student on the same frame is rejected
@@ -18,7 +18,6 @@
 import { useMemo, useState } from 'react'
 import type { Student } from '../../types/student'
 import {
-  canStudentAutoAttackEnemy,
   findTargetInPhase,
   getBossDifficultyCatalog,
   listTeamAutoTargetCandidates,
@@ -69,11 +68,11 @@ export function PhaseTargetPanel({
   const clearPerCastOverrides = useMultiTargetStore((s) => s.clearPerCastOverrides)
 
   const squadSlots = useSquadStore((s) => s.config.slots)
-  const eligibleStudents = useMemo(
+  const assignedStudents = useMemo(
     () =>
       squadSlots
         .map((slot) => slot.student)
-        .filter((st): st is Student => st != null && canStudentAutoAttackEnemy(st)),
+        .filter((st): st is Student => st != null),
     [squadSlots],
   )
   const studentNameMap = useMemo(() => {
@@ -186,10 +185,10 @@ export function PhaseTargetPanel({
   // Draft student, frame, and legal targets for switch point form
   const effectiveSwitchStudentId = (() => {
     const parsed = Number(switchStudentId)
-    if (Number.isSafeInteger(parsed) && eligibleStudents.some((st) => st.Id === parsed)) {
+    if (Number.isSafeInteger(parsed) && assignedStudents.some((st) => st.Id === parsed)) {
       return parsed
     }
-    return eligibleStudents[0]?.Id ?? null
+    return assignedStudents[0]?.Id ?? null
   })()
 
   const parsedDraftFrame =
@@ -236,7 +235,7 @@ export function PhaseTargetPanel({
 
   const handleSubmitSwitch = () => {
     if (effectiveSwitchStudentId == null) {
-      setSwitchError('请先在编队中添加可自动攻击的学生')
+      setSwitchError('请先在编队中添加学生')
       return
     }
 
@@ -573,13 +572,13 @@ export function PhaseTargetPanel({
                     </span>
                   </div>
 
-                  {eligibleStudents.length === 0 ? (
+                  {assignedStudents.length === 0 ? (
                     <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
                       请先编队学生（未选时默认：{defaultInfo.entry.name}）
                     </div>
                   ) : (
                     <div className="space-y-1">
-                      {eligibleStudents.map((student) => {
+                      {assignedStudents.map((student) => {
                         const studentFocus =
                           config.studentPhaseDefaultFocus?.[student.Id]?.[phase.phaseIndex] ?? ''
                         return (
@@ -669,7 +668,7 @@ export function PhaseTargetPanel({
                       setSwitchStudentId(e.target.value)
                       setSwitchError(null)
                     }}
-                    disabled={eligibleStudents.length === 0}
+                    disabled={assignedStudents.length === 0}
                     className="flex-1 min-w-0 rounded border px-1.5 py-0.5 text-[10px]"
                     style={{
                       background: 'var(--bg-surface-alt)',
@@ -677,10 +676,10 @@ export function PhaseTargetPanel({
                       borderColor: 'var(--border)',
                     }}
                   >
-                    {eligibleStudents.length === 0 ? (
+                    {assignedStudents.length === 0 ? (
                       <option value="">请先编队学生</option>
                     ) : (
-                      eligibleStudents.map((st) => (
+                      assignedStudents.map((st) => (
                         <option key={st.Id} value={String(st.Id)}>
                           {st.Name}
                           {st.SquadType === 'Support' ? ' (SP)' : ''}
