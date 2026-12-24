@@ -21,6 +21,7 @@ import {
   type DamageScopeMode,
   type DamageStudentStats,
 } from '../../domain/damage'
+import { formatTimePointDraft } from '../common/timePointModel'
 import {
   computeSquadPreBattleStats,
   EQUIPMENT_DB,
@@ -43,6 +44,10 @@ import { DualRangeSlider } from './DualRangeSlider'
 
 const format = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 0 })
 const percent = (value: number) => `${(value * 100).toFixed(1)}%`
+const formatSegmentedTime = (frame: number) => {
+  const { min, sec, ms, frame: subFrame } = formatTimePointDraft(frame)
+  return `${min}:${sec}.${ms}/${subFrame}f`
+}
 
 function formatProbability(p: number): string {
   if (p <= 0) return '0.00%'
@@ -465,9 +470,7 @@ export function DamagePanel() {
               )}
               {filtered.window.sliced && (
                 <span className="text-[9px] px-1.5 py-0.5 rounded font-mono" style={{ background: 'var(--bg-surface-alt)', color: 'var(--warn)' }}>
-                  {timeWindow.displayUnit === 'ms'
-                    ? `${frameToMs(filtered.window.startFrame)}–${frameToMs(filtered.window.endFrame)}ms`
-                    : `${filtered.window.startFrame}F–${filtered.window.endFrame}F`}
+                  {formatSegmentedTime(filtered.window.startFrame)}–{formatSegmentedTime(filtered.window.endFrame)}
                 </span>
               )}
               {probResult && (probabilityCfg.lower !== null || probabilityCfg.upper !== null) && (
@@ -709,10 +712,8 @@ export function DamagePanel() {
                       maxFrame={maxFrame}
                       startFrame={filtered.window.startFrame}
                       endFrame={filtered.window.endFrame}
-                      displayUnit={timeWindow.displayUnit}
                       markers={skillHitMarkers}
                       onChangeRange={(startFrame, endFrame) => setTimeWindow({ startFrame, endFrame })}
-                      onChangeUnit={displayUnit => setTimeWindow({ displayUnit })}
                       onReset={() => setTimeWindow({ startFrame: null, endFrame: null })}
                     />
                   </div>

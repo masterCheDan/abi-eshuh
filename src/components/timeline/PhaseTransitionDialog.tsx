@@ -25,27 +25,14 @@ import { getBossMechanicsI18n } from './bossMechanicsI18n'
 import {
   formatFramesToTime,
   getPhaseThemeStyle,
-  parseTimeInputToFrames,
 } from './bossMechanicsModel'
+import { TimePointInput } from '../common/TimePointInput'
 
 export interface PhaseTransitionDialogProps {
   boss: BossData
   difficulty: number
   totalFrames: number
   onClose: () => void
-}
-
-interface RowDraft {
-  timeText: string
-  frameText: string
-  lastEdited: 'time' | 'frame'
-}
-
-function parseExactFrameText(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (!/^\d+$/.test(trimmed)) return null
-  const num = Number(trimmed)
-  return Number.isSafeInteger(num) && num >= 0 ? num : null
 }
 
 export function PhaseTransitionDialog({
@@ -85,7 +72,7 @@ export function PhaseTransitionDialog({
   const safeTotalFrames = Math.max(0, Math.round(totalFrames))
   const maxTimeText = formatFramesToTime(safeTotalFrames)
 
-  const [drafts, setDrafts] = useState<Record<number, RowDraft>>({})
+  const [drafts, setDrafts] = useState<Record<number, number | null>>({})
   const [errors, setErrors] = useState<Record<number, string>>({})
 
   useEffect(() => {
@@ -104,18 +91,10 @@ export function PhaseTransitionDialog({
     effective.phaseTransitions.map((tr) => [tr.toPhaseIndex, tr]),
   )
 
-  const getRowDraft = (phaseIndex: number): RowDraft => {
-    const existingDraft = drafts[phaseIndex]
-    if (existingDraft) return existingDraft
+  const getRowFrame = (phaseIndex: number): number | null => {
+    if (phaseIndex in drafts) return drafts[phaseIndex]
     const saved = transitionByPhase.get(phaseIndex)
-    if (saved) {
-      return {
-        timeText: formatFramesToTime(saved.completeFrame),
-        frameText: String(saved.completeFrame),
-        lastEdited: 'frame',
-      }
-    }
-    return { timeText: '', frameText: '', lastEdited: 'time' }
+    return saved ? saved.completeFrame : null
   }
 
   const formatValidationError = (err: PhaseTransitionValidationError): string => {
@@ -137,15 +116,10 @@ export function PhaseTransitionDialog({
     }
   }
 
-  const handleTimeChange = (phaseIndex: number, value: string) => {
-    const parsed = parseTimeInputToFrames(value)
+  const handleRowFrameChange = (phaseIndex: number, frame: number | null) => {
     setDrafts((prev) => ({
       ...prev,
-      [phaseIndex]: {
-        timeText: value,
-        frameText: parsed != null ? String(parsed) : (value.trim() === '' ? '' : (prev[phaseIndex]?.frameText ?? '')),
-        lastEdited: 'time',
-      },
+      [phaseIndex]: frame,
     }))
     setErrors((prev) => {
       if (!(phaseIndex in prev)) return prev
@@ -155,35 +129,13 @@ export function PhaseTransitionDialog({
     })
   }
 
-  const handleFrameChange = (phaseIndex: number, value: string) => {
-    const parsed = parseExactFrameText(value)
-    setDrafts((prev) => ({
-      ...prev,
-      [phaseIndex]: {
-        timeText: parsed != null ? formatFramesToTime(parsed) : (value.trim() === '' ? '' : (prev[phaseIndex]?.timeText ?? '')),
-        frameText: value,
-        lastEdited: 'frame',
-      },
-    }))
-    setErrors((prev) => {
-      if (!(phaseIndex in prev)) return prev
-      const next = { ...prev }
-      delete next[phaseIndex]
-      return next
-    })
-  }
-
-  const handleSaveRow = (phaseIndex: number) => {
-    const draft = getRowDraft(phaseIndex)
-    const completeFrame =
-      draft.lastEdited === 'frame'
-        ? parseExactFrameText(draft.frameText)
-        : parseTimeInputToFrames(draft.timeText)
+  const handleSaveRow = (phaseIndex: number, overrideFrame?: number | null) => {
+    const completeFrame = overrideFrame !== undefined ? overrideFrame : getRowFrame(phaseIndex)
 
     if (completeFrame == null) {
       setErrors((prev) => ({
         ...prev,
-        [phaseIndex]: draft.lastEdited === 'frame' ? dialogCopy.invalidFrame : dialogCopy.invalidTime,
+        [phaseIndex]: dialogCopy.invalidTime,
       }))
       return
     }
@@ -334,7 +286,7 @@ export function PhaseTransitionDialog({
           <div className="space-y-2.5">
             {editablePhases.map((phaseDef) => {
               const saved = transitionByPhase.get(phaseDef.phaseIndex)
-              const draft = getRowDraft(phaseDef.phaseIndex)
+              const draftFrame = getRowFrame(phaseDef.phaseIndex)
               const err = errors[phaseDef.phaseIndex]
               const palette = getPhaseThemeStyle(phaseDef.phaseIndex, theme)
 
@@ -372,51 +324,27 @@ export function PhaseTransitionDialog({
                   </div>
 
                   <div className="flex items-end gap-2 flex-wrap">
-                    <label className="flex flex-col gap-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                      <span>{dialogCopy.timeLabel}</span>
-                      <input
-                        type="text"
-                        aria-label={`${phaseDef.code} ${dialogCopy.timeLabel}`}
-                        value={draft.timeText}
-                        placeholder={dialogCopy.timePlaceholder}
-                        onChange={(e) => handleTimeChange(phaseDef.phaseIndex, e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') handleSaveRow(phaseDef.phaseIndex)
-                        }}
-                        className="w-28 px-2 py-1 rounded border text-xs font-mono"
-                        style={{
-                          background: 'var(--bg-surface)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--text-primary)',
-                        }}
-                      />
-                    </label>
-
-                    <label className="flex flex-col gap-0.5 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                      <span>{dialogCopy.frameLabel}</span>
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          aria-label={`${phaseDef.code} ${dialogCopy.frameLabel}`}
-                          value={draft.frameText}
-                          placeholder={dialogCopy.framePlaceholder}
-                          onChange={(e) => handleFrameChange(phaseDef.phaseIndex, e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') handleSaveRow(phaseDef.phaseIndex)
-                          }}
-                          className="w-24 px-2 py-1 rounded border text-xs font-mono"
-                          style={{
-                            background: 'var(--bg-surface)',
-                            borderColor: 'var(--border)',
-                            color: 'var(--text-primary)',
-                          }}
-                        />
-                        <span className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
-                          F
-                        </span>
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between gap-2 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        <span>{dialogCopy.timeLabel}</span>
+                        {draftFrame != null && (
+                          <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>
+                            {draftFrame}F
+                          </span>
+                        )}
                       </div>
-                    </label>
+                      <TimePointInput
+                        layout="wide"
+                        size="sm"
+                        value={draftFrame}
+                        onChange={(f) => handleRowFrameChange(phaseDef.phaseIndex, f)}
+                        onEnter={(f) => handleSaveRow(phaseDef.phaseIndex, f)}
+                        allowEmpty
+                        minFrame={0}
+                        ariaLabelPrefix={`${phaseDef.code} ${dialogCopy.timeLabel}`}
+                        dataTestId={`phase-transition-time-${phaseDef.phaseIndex}`}
+                      />
+                    </div>
 
                     <div className="flex items-center gap-1.5 ml-auto">
                       <button

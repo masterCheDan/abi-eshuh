@@ -33,7 +33,8 @@ export interface DamageTimeWindowConfig {
   enabled: boolean
   startFrame: number | null
   endFrame: number | null
-  displayUnit: TimeSliceDisplayUnit
+  /** @deprecated Legacy optional field kept for old save / share-code compatibility. */
+  displayUnit?: TimeSliceDisplayUnit
 }
 
 /** 可选功能 3：目标伤害区间概率预估（lower / upper 为 null 表示无下界 / 无上界） */
@@ -93,7 +94,7 @@ export function formatFrameTimestamp(frame: number): string {
 }
 
 export function defaultDamageTimeWindow(): DamageTimeWindowConfig {
-  return { enabled: false, startFrame: null, endFrame: null, displayUnit: 'ms' }
+  return { enabled: false, startFrame: null, endFrame: null }
 }
 
 export function defaultDamageProbability(): DamageProbabilityConfig {
@@ -243,7 +244,7 @@ export function isDamageTimeWindowConfig(value: unknown): value is DamageTimeWin
   if (typeof value.enabled !== 'boolean') return false
   if (value.startFrame !== null && !intRange(value.startFrame, 100_000, 0)) return false
   if (value.endFrame !== null && !intRange(value.endFrame, 100_000, 0)) return false
-  if (value.displayUnit !== 'ms' && value.displayUnit !== 'frame') return false
+  if (value.displayUnit !== undefined && value.displayUnit !== 'ms' && value.displayUnit !== 'frame') return false
   return true
 }
 

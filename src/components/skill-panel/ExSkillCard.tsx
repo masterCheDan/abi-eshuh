@@ -31,6 +31,8 @@ import { SummonTargetPicker } from './SummonTargetPicker'
 import { rules, type SkillTargetPolicy } from '../../domain/rules/GameRules'
 import { getExSkillView } from '../../domain/SkillViewService'
 import { activeSummonsAtFrame } from '../../engine'
+import { TimePointInput } from '../common/TimePointInput'
+import { framesToTimePointParts } from '../common/timePointModel'
 
 interface ExSkillCardProps { student: Student }
 
@@ -38,10 +40,7 @@ const EMPTY_TARGET_GROUPS: TargetGroupEntry[] = []
 
 export function ExSkillCard({ student }: ExSkillCardProps) {
   const { t } = useI18n()
-  const [vMin, setMin] = useState('0')
-  const [vSec, setSec] = useState('0')
-  const [vFrame, setFrame] = useState('0')
-  const [vMs, setMs] = useState('0')
+  const [totalFrames, setTotalFrames] = useState(0)
   const [targetIds, setTargetIds] = useState<number[]>([])
   const [targetSummonIds, setTargetSummonIds] = useState<string[]>([])
   const [scopedTargetGroups, setScopedTargetGroups] = useState<{ scope: string; groups: TargetGroupEntry[] }>({
@@ -101,28 +100,7 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
   // targetId: null=未选择, -1=Boss, other=学生ID；仅选友方装置时不强制要求同时勾选学生
   const targetOptions = useMemo<TargetOption<number>[]>(() => skillView?.availableTargets ?? [], [skillView])
 
-  /* ── 工具：仅允许数字输入 ── */
-  const digits = (v: string) => v.replace(/\D/g, '')
-  const clamp = (v: string, lo: number, hi: number) => {
-    const n = parseInt(v) || 0
-    return String(Math.max(lo, Math.min(hi, n)))
-  }
-
-  /* ── 帧⇄毫秒 仅互推秒内部分 ── */
-  const syncMsFromFrame = (fr: number) => {
-    setMs(String(Math.round(Math.max(0, Math.min(29, fr)) * 1000 / 30)))
-  }
-  const syncFrameFromMs = (ms: number) => {
-    const f = Math.round(Math.max(0, Math.min(999, ms)) * 30 / 1000)
-    setFrame(String(Math.min(29, f)))
-  }
-
-  /* ── 安全值 ── */
-  const min = parseInt(vMin) || 0
-  const sec = Math.min(59, parseInt(vSec) || 0)
-  const frame = Math.min(29, parseInt(vFrame) || 0)
-  const msVal = Math.min(999, parseInt(vMs) || 0)
-  const totalFrames = min * 1800 + sec * 30 + frame
+  const { min, sec, ms: msVal } = framesToTimePointParts(totalFrames)
   const activeSummons = useMemo(() => activeSummonsAtFrame(simulation?.effectAudit, totalFrames), [simulation?.effectAudit, totalFrames])
 
   // ── Cost 充足性检测 ──
@@ -239,39 +217,24 @@ export function ExSkillCard({ student }: ExSkillCardProps) {
         </div>
       </div>
 
-      {/* 时间输入：一行 a m b s c ms / d f */}
-      <div className="flex justify-center items-baseline gap-1 mb-1.5 flex-wrap text-sm font-mono">
-        <input value={vMin}
-          onChange={(e) => setMin(digits(e.target.value))}
-          onBlur={() => setMin((v) => clamp(v, 0, 5))}
-          className="w-8 text-center rounded px-0.5 py-0.5 border" style={{ background: 'var(--bg-surface)', color: 'var(--text-primary)', borderColor: 'var(--border)' }} />
-        <span className="text-xs font-game" style={{ color: 'var(--text-muted)' }}>m</span>
-
-        <input value={vSec}
-          onChange={(e) => setSec(digits(e.target.value))}
-          onBlur={() => setSec((v) => clamp(v, 0, 59))}
-          className="w-8 text-center rounded px-0.5 py-0.5 border" style={{ background: 'var(--bg-surface)', color: 'var(--text-primary)', borderColor: 'var(--border)' }} />
-        <span className="text-xs font-game" style={{ color: 'var(--text-muted)' }}>s</span>
-
-        <input value={vMs}
-          onChange={(e) => { const v = digits(e.target.value); setMs(v); syncFrameFromMs(parseInt(v) || 0) }}
-          onBlur={() => setMs((v) => clamp(v, 0, 999))}
-          className="w-10 text-center rounded px-0.5 py-0.5 border" style={{ background: 'var(--bg-surface)', color: 'var(--text-primary)', borderColor: 'var(--border)' }} />
-        <span className="text-xs font-game" style={{ color: 'var(--text-muted)' }}>ms</span>
-
-        <span className="text-xs mx-0.5" style={{ color: 'var(--text-muted)' }}>/</span>
-
-        <input value={vFrame}
-          onChange={(e) => { const v = digits(e.target.value); setFrame(v); syncMsFromFrame(parseInt(v) || 0) }}
-          onBlur={() => setFrame((v) => clamp(v, 0, 29))}
-          className="w-8 text-center rounded px-0.5 py-0.5 border" style={{ background: 'var(--bg-surface)', color: 'var(--text-primary)', borderColor: 'var(--border)' }} />
-        <span className="text-xs font-game" style={{ color: 'var(--text-muted)' }}>f</span>
+      {/* 时间输入：[MM]:[SS].[mmm] / [ff]f */}
+      <div className="flex justify-center mb-1.5">
+        <TimePointInput
+          layout="wide"
+          size="sm"
+          value={totalFrames}
+          onChange={(f) => setTotalFrames(f ?? 0)}
+          minFrame={0}
+          maxFrame={10799}
+          ariaLabelPrefix={`${ex.Name} 施放时间`}
+          dataTestId="ex-skill-time-input"
+        />
       </div>
 
       {/* 换算显示 */}
       <div className="mb-2 text-xs font-mono flex justify-center items-center gap-3">
         <span style={{ color: 'var(--text-secondary)' }}>
-          {min}:{String(sec).padStart(2, '0')}.{String(msVal).padStart(3, '0')}
+          {String(min).padStart(2, '0')}:{String(sec).padStart(2, '0')}.{String(msVal).padStart(3, '0')}
         </span>
         <span className="text-gray-500">=</span>
         <span style={{ color: 'var(--text-secondary)' }}>{totalFrames} {t.skill.frame}</span>

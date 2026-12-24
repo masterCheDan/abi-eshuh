@@ -188,13 +188,13 @@ const ZH: OilCrabI18nPack = {
   },
   phaseSection: {
     title: 'P2 与转场（与时间轴同步）',
-    reusedHint: '与时间轴「调整转场」同步，留空表示全程 P1。支持 m:ss、秒或帧(如 1800f)。',
+    reusedHint: '与时间轴「调整转场」同步，留空表示全程 P1。格式为 分:秒.毫秒 / 秒内帧 00~29（30fps）。',
     transitionStart: '转场开始',
     p2Start: 'P2 开始',
     apply: '应用',
     clear: '清除',
     invalidOrder: 'P2 开始时刻必须大于转场开始时刻',
-    invalidTime: '请输入有效时间（如 1:15、75 或 2250f）',
+    invalidTime: '请输入有效时间（分:秒.毫秒 / 秒内帧 00~29）',
   },
   breakSection: {
     title: '部位破坏时刻',
@@ -356,13 +356,13 @@ const EN: OilCrabI18nPack = {
   },
   phaseSection: {
     title: 'P2 & Transition (Synced)',
-    reusedHint: 'Synced with Timeline "Phase Transitions"; empty = P1 only. Accepts m:ss, sec, or Nf.',
+    reusedHint: 'Synced with Timeline "Phase Transitions"; empty = P1 only. Uses MM:SS.mmm / sub-sec frame 00–29 (30fps).',
     transitionStart: 'Trans Start',
     p2Start: 'P2 Start',
     apply: 'Apply',
     clear: 'Clear',
     invalidOrder: 'P2 start must be after transition start',
-    invalidTime: 'Enter a valid time (e.g. 1:15, 75, or 2250f)',
+    invalidTime: 'Enter a valid time (MM:SS.mmm / sub-sec frame 00–29)',
   },
   breakSection: {
     title: 'Part Break Frames',
@@ -385,7 +385,7 @@ const EN: OilCrabI18nPack = {
   },
   targetsSection: {
     hint: 'Switches target from frame until next rule or phase change (default: Belly). Invalid targets report blocked instead of silently changing.',
-    frame: 'Frame / Time',
+    frame: 'Time (MM:SS / 00–29f)',
     part: 'Part',
     action: 'Action',
     student: 'Student',
@@ -398,7 +398,7 @@ const EN: OilCrabI18nPack = {
   },
   drumsSection: {
     hint: 'Drum removal is a manual run fact (stacks 1–3; no duplicate frames).',
-    frame: 'Frame / Time',
+    frame: 'Time (MM:SS / 00–29f)',
     stacks: 'Stacks (1–3)',
     add: 'Add Entry',
     update: 'Save Edit',
@@ -524,13 +524,13 @@ const JA: OilCrabI18nPack = {
   },
   phaseSection: {
     title: 'P2・移行（タイムラインと同期）',
-    reusedHint: 'タイムラインの「移行調整」と同期。空欄は P1 のみ。m:ss / 秒 / Nf に対応。',
+    reusedHint: 'タイムラインの「移行調整」と同期。空欄は P1 のみ。分:秒.ミリ秒 / 秒内フレーム 00〜29（30fps）で入力。',
     transitionStart: '移行開始',
     p2Start: 'P2 開始',
     apply: '適用',
     clear: 'クリア',
     invalidOrder: 'P2 開始は移行開始より後にしてください',
-    invalidTime: '有効な時刻を入力してください（例: 1:15 / 75 / 2250f）',
+    invalidTime: '有効な時刻を入力してください（分:秒.ミリ秒 / 秒内フレーム 00〜29）',
   },
   breakSection: {
     title: '部位破壊フレーム',

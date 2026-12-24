@@ -15,11 +15,11 @@ import {
   formatFramesToTime,
   getPhaseThemeStyle,
   getSpecialStateThemeStyle,
-  parseTimeInputToFrames,
   type BossDifficultyCalibration,
   type BossMechanicsLayerModel,
   type CalibratedSpecialState,
 } from './bossMechanicsModel'
+import { TimePointInput } from '../common/TimePointInput'
 
 interface BossMechanicsPopoverProps {
   boss: BossData
@@ -76,8 +76,8 @@ export function BossMechanicsPopover({
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(defaultTemplate?.id ?? '__custom__')
   const [stateKind, setStateKind] = useState<SpecialStateKind>(defaultTemplate?.kind ?? 'groggy')
   const [stateLabel, setStateLabel] = useState<string>(defaultTemplate ? defaultTemplate.label[locale] : '')
-  const [stateStart, setStateStart] = useState('')
-  const [stateEnd, setStateEnd] = useState('')
+  const [stateStart, setStateStart] = useState<number | null>(null)
+  const [stateEnd, setStateEnd] = useState<number | null>(null)
   const [stateError, setStateError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -103,8 +103,8 @@ export function BossMechanicsPopover({
   }
 
   const handleAddSpecialState = () => {
-    const startFrame = parseTimeInputToFrames(stateStart)
-    const endFrame = parseTimeInputToFrames(stateEnd)
+    const startFrame = stateStart
+    const endFrame = stateEnd
     if (startFrame == null || endFrame == null) {
       setStateError(copy.validation.invalidTime)
       return
@@ -127,8 +127,8 @@ export function BossMechanicsPopover({
       startFrame,
       endFrame,
     })
-    setStateStart('')
-    setStateEnd('')
+    setStateStart(null)
+    setStateEnd(null)
   }
 
   const hasAnyCalibration = (calibration?.specialStates.length ?? 0) > 0
@@ -367,7 +367,7 @@ export function BossMechanicsPopover({
                 </label>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="space-y-2">
                 <label className="flex flex-col gap-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
                   <span>{copy.fields.label}</span>
                   <input
@@ -383,37 +383,41 @@ export function BossMechanicsPopover({
                   />
                 </label>
 
-                <label className="flex flex-col gap-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                  <span>{copy.fields.start}</span>
-                  <input
-                    type="text"
-                    value={stateStart}
-                    placeholder={copy.fields.timePlaceholder}
-                    onChange={(e) => setStateStart(e.target.value)}
-                    className="px-2 py-1 rounded border text-xs font-mono"
-                    style={{
-                      background: 'var(--bg-surface)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div className="flex flex-col gap-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    <div className="flex items-center justify-between gap-1">
+                      <span>{copy.fields.start}</span>
+                      {stateStart != null && <span className="font-mono">{stateStart}F</span>}
+                    </div>
+                    <TimePointInput
+                      layout="wide"
+                      size="sm"
+                      value={stateStart}
+                      onChange={(f) => { setStateStart(f); setStateError(null) }}
+                      allowEmpty
+                      minFrame={0}
+                      ariaLabelPrefix={copy.fields.start}
+                      dataTestId="boss-mechanics-state-start"
+                    />
+                  </div>
 
-                <label className="flex flex-col gap-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                  <span>{copy.fields.end}</span>
-                  <input
-                    type="text"
-                    value={stateEnd}
-                    placeholder={copy.fields.timePlaceholder}
-                    onChange={(e) => setStateEnd(e.target.value)}
-                    className="px-2 py-1 rounded border text-xs font-mono"
-                    style={{
-                      background: 'var(--bg-surface)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                </label>
+                  <div className="flex flex-col gap-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    <div className="flex items-center justify-between gap-1">
+                      <span>{copy.fields.end}</span>
+                      {stateEnd != null && <span className="font-mono">{stateEnd}F</span>}
+                    </div>
+                    <TimePointInput
+                      layout="wide"
+                      size="sm"
+                      value={stateEnd}
+                      onChange={(f) => { setStateEnd(f); setStateError(null) }}
+                      allowEmpty
+                      minFrame={0}
+                      ariaLabelPrefix={copy.fields.end}
+                      dataTestId="boss-mechanics-state-end"
+                    />
+                  </div>
+                </div>
               </div>
 
               {stateError && (

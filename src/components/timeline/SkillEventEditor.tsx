@@ -27,6 +27,7 @@ import {
   skillTypeToCrabAction,
   type SkillBlockWithCrabTarget,
 } from '../boss-panel/oilCrabTargetModel'
+import { TimePointInput } from '../common/TimePointInput'
 
 const REASONS: { value: ManualTriggerReason; label: string }[] = [
   { value: 'chance', label: '随机概率命中' }, { value: 'random_target', label: '随机目标指定' }, { value: 'hp_threshold', label: '生命比例达标' },
@@ -62,7 +63,7 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
   const interactionKind = skill.targetInteraction ?? inferSkillInteraction(resolvedForSkill?.effects)
   const interactionKinds = useMemo(() => inferSkillInteractions(resolvedForSkill?.effects), [resolvedForSkill?.effects])
   const [reasons, setReasons] = useState<ManualTriggerReason[]>(skill.trigger?.reasons ?? [])
-  const [endFrame, setEndFrame] = useState(skill.trigger?.conditionEndFrame?.toString() ?? '')
+  const [endFrame, setEndFrame] = useState<number | null>(skill.trigger?.conditionEndFrame ?? null)
   const [frame, setFrame] = useState(skill.startFrame)
   const [error, setError] = useState('')
   const options = useMemo(() => [
@@ -78,7 +79,7 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
     const resolved = student ? resolveSkill(student, skill.skillRef ?? { kind: 'public' }) : null
     const required = requiredTriggerReasons(resolved?.effects ?? [], student?.Id, skill.skillRef ?? { kind: 'public' })
     if (required.some(reason => !reasons.includes(reason))) { setError(`需勾选触发前提：${required.filter(reason => !reasons.includes(reason)).map(reason => REASONS.find(item => item.value === reason)?.label ?? reason).join('、')}`); return }
-    if (endFrame !== '' && (!Number.isInteger(Number(endFrame)) || Number(endFrame) < frame)) { setError('效果失效帧不得早于施放帧'); return }
+    if (endFrame !== null && (!Number.isInteger(endFrame) || endFrame < frame)) { setError('效果失效帧不得早于施放帧'); return }
     if (selectedBossId > 0 && !isOilCrab && targetGroups.length > 0) {
       const phaseAtFrame = resolvePhaseAtFrame(mtConfig.startingPhaseIndex, mtConfig.phaseTransitions, frame)
       const groupCheck = validateTargetGroups(selectedBossId, selectedDifficulty, phaseAtFrame, targetGroups, {
@@ -124,7 +125,7 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
           ? undefined
           : skill.targetSelectionReason,
       triggerSource: 'manual',
-      trigger: { source: 'manual', reasons, conditionEndFrame: endFrame === '' ? undefined : Number(endFrame) },
+      trigger: { source: 'manual', reasons, conditionEndFrame: endFrame ?? undefined },
     })
     onClose()
   }
@@ -132,7 +133,21 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
     <div className="w-[min(420px,94vw)] max-h-[90vh] overflow-y-auto rounded-xl border p-4 shadow-2xl" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }} onMouseDown={event => event.stopPropagation()}>
       <div className="flex items-center justify-between mb-3"><b className="text-sm">编辑技能事件</b><button onClick={onClose}>✕</button></div>
       {skill.trigger?.source === 'automatic' && <p className="text-xs text-amber-300 mb-2">保存后该事件将转为手动固定帧事件。</p>}
-      <label className="block text-xs mb-3">施放帧<input aria-label="施放帧" className="ml-2 w-24 rounded border px-1.5 py-0.5" style={{ background: 'var(--bg-control)', borderColor: 'var(--border)' }} type="number" min={0} value={frame} onChange={event => setFrame(Number(event.target.value))} /></label>
+      <div className="mb-3 space-y-1">
+        <div className="flex items-center justify-between text-xs">
+          <span>施放时间</span>
+          <span className="font-mono text-[10px]" style={{ color: 'var(--text-muted)' }}>{frame}F</span>
+        </div>
+        <TimePointInput
+          layout="wide"
+          size="sm"
+          value={frame}
+          onChange={(f) => { setFrame(f ?? 0); setError('') }}
+          minFrame={0}
+          ariaLabelPrefix="施放时间"
+          dataTestId="skill-editor-cast-time"
+        />
+      </div>
       {error && <p role="alert" className="text-xs text-red-400 mb-2">{error}</p>}
       <div className="text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>作用目标</div>
       <div className="flex flex-wrap gap-1.5 mb-3">{options.map(option => <label key={option.id} className="text-[11px] px-2 py-1 rounded border cursor-pointer" style={{ borderColor: targets.has(option.id) ? 'var(--accent)' : 'var(--border)' }}><input className="mr-1" type="checkbox" checked={targets.has(option.id)} onChange={() => toggleTarget(option.id)} />{option.name}</label>)}</div>
@@ -174,7 +189,36 @@ export function SkillEventEditor({ lanes, skill, onSave, onClose }: Props) {
       )}
       <div className="text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>触发前提确认</div>
       <div className="flex flex-wrap gap-1.5 mb-3">{REASONS.map(reason => <label key={reason.value} className="text-[11px]"><input className="mr-1" type="checkbox" checked={reasons.includes(reason.value)} onChange={() => toggleReason(reason.value)} />{reason.label}</label>)}</div>
-      <label className="block text-[11px] mb-4" style={{ color: 'var(--text-muted)' }}>效果失效帧（可选）<input className="ml-2 w-24 rounded border px-1.5 py-0.5" style={{ background: 'var(--bg-control)', borderColor: 'var(--border)', color: 'var(--text-primary)' }} type="number" min={frame} value={endFrame} onChange={event => setEndFrame(event.target.value)} /></label>
+      <div className="mb-4 space-y-1">
+        <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          <span>效果失效时间（可选）</span>
+          <div className="flex items-center gap-2">
+            {endFrame !== null && (
+              <>
+                <span className="font-mono text-[10px]">{endFrame}F</span>
+                <button
+                  type="button"
+                  onClick={() => { setEndFrame(null); setError('') }}
+                  className="text-[10px] underline hover:opacity-80"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  清除
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+        <TimePointInput
+          layout="wide"
+          size="sm"
+          value={endFrame}
+          onChange={(f) => { setEndFrame(f); setError('') }}
+          allowEmpty
+          minFrame={0}
+          ariaLabelPrefix="效果失效时间"
+          dataTestId="skill-editor-end-time"
+        />
+      </div>
       <div className="flex justify-end gap-2"><button onClick={onClose} className="text-xs px-2 py-1">取消</button><button onClick={save} className="text-xs px-3 py-1 rounded text-white" style={{ background: 'var(--accent)' }}>保存</button></div>
     </div>
   </div>

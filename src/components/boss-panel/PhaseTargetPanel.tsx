@@ -38,15 +38,8 @@ import {
 } from '../../stores/phaseTransitions'
 import {
   formatFramesToTime,
-  parseTimeInputToFrames,
 } from '../timeline/bossMechanicsModel'
-
-function parseExactFrameText(raw: string): number | null {
-  const trimmed = raw.trim()
-  if (!/^\d+$/.test(trimmed)) return null
-  const num = Number(trimmed)
-  return Number.isSafeInteger(num) && num >= 0 ? num : null
-}
+import { TimePointInput } from '../common/TimePointInput'
 
 export interface PhaseTargetPanelProps {
   bossId: number
@@ -102,14 +95,12 @@ export function PhaseTargetPanel({
   const safeTotalFrames = Math.max(0, Math.round(totalFrames))
 
   // Phase transition add form
-  const [newFrame, setNewFrame] = useState('900')
+  const [newFrame, setNewFrame] = useState<number | null>(900)
   const [transitionError, setTransitionError] = useState<string | null>(null)
 
   // Per-student auto-target switch point add/edit form
   const [switchStudentId, setSwitchStudentId] = useState<string>('')
-  const [switchTimeText, setSwitchTimeText] = useState('')
-  const [switchFrameText, setSwitchFrameText] = useState('')
-  const [switchLastEdited, setSwitchLastEdited] = useState<'time' | 'frame'>('time')
+  const [switchFrame, setSwitchFrame] = useState<number | null>(null)
   const [switchTargetId, setSwitchTargetId] = useState('')
   const [editingSwitchKey, setEditingSwitchKey] = useState<{ frame: number; studentId?: number } | null>(null)
   const [switchError, setSwitchError] = useState<string | null>(null)
@@ -150,14 +141,13 @@ export function PhaseTargetPanel({
       !effective.phaseTransitions.some((tr) => tr.toPhaseIndex === p.phaseIndex),
   )
 
-  const handleAddTransition = () => {
+  const handleAddTransition = (overrideFrame?: number | null) => {
     if (!nextAvailablePhase) return
-    const trimmed = newFrame.trim()
-    if (!/^\d+$/.test(trimmed)) {
+    const frame = overrideFrame !== undefined ? overrideFrame : newFrame
+    if (frame == null || !Number.isInteger(frame) || frame < 0) {
       setTransitionError('转场完成帧必须为非负整数')
       return
     }
-    const frame = Number(trimmed)
     const err = upsertBossPhaseTransition({
       bossId,
       difficulty,
@@ -191,10 +181,7 @@ export function PhaseTargetPanel({
     return assignedStudents[0]?.Id ?? null
   })()
 
-  const parsedDraftFrame =
-    switchLastEdited === 'frame'
-      ? parseExactFrameText(switchFrameText)
-      : parseTimeInputToFrames(switchTimeText)
+  const parsedDraftFrame = switchFrame
   const previewPhaseIndex = resolvePhaseAtFrame(
     effective.startingPhaseIndex,
     effective.phaseTransitions,
@@ -208,47 +195,22 @@ export function PhaseTargetPanel({
     ? switchTargetId
     : (previewCandidates[0]?.id ?? '')
 
-  const handleSwitchTimeChange = (value: string) => {
-    const parsed = parseTimeInputToFrames(value)
-    setSwitchTimeText(value)
-    setSwitchFrameText(parsed != null ? String(parsed) : (value.trim() === '' ? '' : switchFrameText))
-    setSwitchLastEdited('time')
-    setSwitchError(null)
-  }
-
-  const handleSwitchFrameChange = (value: string) => {
-    const parsed = parseExactFrameText(value)
-    setSwitchFrameText(value)
-    setSwitchTimeText(parsed != null ? formatFramesToTime(parsed) : (value.trim() === '' ? '' : switchTimeText))
-    setSwitchLastEdited('frame')
-    setSwitchError(null)
-  }
-
   const resetSwitchForm = () => {
-    setSwitchTimeText('')
-    setSwitchFrameText('')
-    setSwitchLastEdited('time')
+    setSwitchFrame(null)
     setSwitchTargetId('')
     setEditingSwitchKey(null)
     setSwitchError(null)
   }
 
-  const handleSubmitSwitch = () => {
+  const handleSubmitSwitch = (overrideFrame?: number | null) => {
     if (effectiveSwitchStudentId == null) {
       setSwitchError('请先在编队中添加学生')
       return
     }
 
-    const frame =
-      switchLastEdited === 'frame'
-        ? parseExactFrameText(switchFrameText)
-        : parseTimeInputToFrames(switchTimeText)
-    if (frame == null) {
-      setSwitchError(
-        switchLastEdited === 'frame'
-          ? '切换帧必须为非负整数（30fps）'
-          : '请输入有效时间（分:秒 或 秒）',
-      )
+    const frame = overrideFrame !== undefined ? overrideFrame : switchFrame
+    if (frame == null || !Number.isInteger(frame) || frame < 0) {
+      setSwitchError('请输入有效时间（分:秒.毫秒 / 秒内帧 00~29）')
       return
     }
 
@@ -300,9 +262,7 @@ export function PhaseTargetPanel({
     if (sw.studentId !== undefined) {
       setSwitchStudentId(String(sw.studentId))
     }
-    setSwitchFrameText(String(sw.frame))
-    setSwitchTimeText(formatFramesToTime(sw.frame))
-    setSwitchLastEdited('frame')
+    setSwitchFrame(sw.frame)
     setSwitchTargetId(sw.targetId)
     setSwitchError(null)
   }
@@ -383,16 +343,13 @@ export function PhaseTargetPanel({
                     <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
                       → {phaseDef ? `${phaseDef.code} ${phaseDef.name}` : `P${tr.toPhaseIndex + 1}`}
                     </span>
-                    <div className="flex items-center gap-1">
-                      <input
-                        type="number"
-                        min={0}
-                        max={safeTotalFrames}
-                        aria-label={`进入 P${tr.toPhaseIndex + 1} 完成帧`}
+                    <div className="flex items-center gap-1 shrink-0">
+                      <TimePointInput
+                        layout="narrow"
+                        size="xs"
                         value={tr.completeFrame}
-                        onChange={(e) => {
-                          const f = Math.trunc(Number(e.target.value))
-                          if (Number.isInteger(f) && f >= 0) {
+                        onCommit={(f) => {
+                          if (f != null && Number.isInteger(f) && f >= 0) {
                             const err = upsertBossPhaseTransition({
                               bossId,
                               difficulty,
@@ -417,14 +374,10 @@ export function PhaseTargetPanel({
                             }
                           }
                         }}
-                        className="w-16 rounded border px-1 py-px text-[10px] font-mono text-center"
-                        style={{
-                          background: 'var(--bg-surface)',
-                          color: 'var(--text-primary)',
-                          borderColor: 'var(--border)',
-                        }}
+                        minFrame={0}
+                        ariaLabelPrefix={`进入 P${tr.toPhaseIndex + 1} 完成时间`}
+                        dataTestId={`phase-transition-row-time-${tr.toPhaseIndex}`}
                       />
-                      <span className="text-[9px]" style={{ color: 'var(--text-muted)' }}>f</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -448,36 +401,34 @@ export function PhaseTargetPanel({
           )}
 
           {nextAvailablePhase && (
-            <div className="flex items-center gap-1.5 text-[10px]">
+            <div className="flex items-center justify-between gap-1.5 text-[10px] flex-wrap">
               <span className="truncate" style={{ color: 'var(--text-muted)' }}>
-                转入 {nextAvailablePhase.code} 完成帧
+                转入 {nextAvailablePhase.code} 完成时间
               </span>
-              <input
-                type="number"
-                min={0}
-                max={safeTotalFrames}
-                aria-label="新增转场完成帧"
-                value={newFrame}
-                onChange={(e) => setNewFrame(e.target.value)}
-                className="w-16 rounded border px-1 py-0.5 text-[10px] font-mono text-center"
-                style={{
-                  background: 'var(--bg-surface)',
-                  color: 'var(--text-primary)',
-                  borderColor: 'var(--border)',
-                }}
-              />
-              <button
-                type="button"
-                onClick={handleAddTransition}
-                className="rounded border px-2 py-0.5 text-[10px] font-medium"
-                style={{
-                  background: 'var(--accent-soft)',
-                  borderColor: 'var(--accent)',
-                  color: 'var(--accent)',
-                }}
-              >
-                + 添加转场
-              </button>
+              <div className="flex items-center gap-1.5 ml-auto">
+                <TimePointInput
+                  layout="narrow"
+                  size="xs"
+                  value={newFrame}
+                  onChange={(f) => { setNewFrame(f); setTransitionError(null) }}
+                  onEnter={(f) => handleAddTransition(f)}
+                  minFrame={0}
+                  ariaLabelPrefix="新增转场完成时间"
+                  dataTestId="phase-transition-add-time"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleAddTransition()}
+                  className="rounded border px-2 py-0.5 text-[10px] font-medium shrink-0"
+                  style={{
+                    background: 'var(--accent-soft)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--accent)',
+                  }}
+                >
+                  + 添加转场
+                </button>
+              </div>
             </div>
           )}
 
@@ -689,46 +640,29 @@ export function PhaseTargetPanel({
                   </select>
                 </div>
 
-                <div className="grid grid-cols-2 gap-1.5">
-                  <label className="flex flex-col gap-0.5 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                    <span>时间（分:秒 / 秒）</span>
-                    <input
-                      type="text"
-                      aria-label="切换端点时间"
-                      value={switchTimeText}
-                      placeholder="0:10 / 10"
-                      onChange={(e) => handleSwitchTimeChange(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleSubmitSwitch()
-                      }}
-                      className="rounded border px-1.5 py-0.5 text-[10px] font-mono"
-                      style={{
-                        background: 'var(--bg-surface-alt)',
-                        color: 'var(--text-primary)',
-                        borderColor: 'var(--border)',
-                      }}
-                    />
-                  </label>
-                  <label className="flex flex-col gap-0.5 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-                    <span>精确帧（30fps）</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      aria-label="切换端点帧"
-                      value={switchFrameText}
-                      placeholder="300"
-                      onChange={(e) => handleSwitchFrameChange(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') handleSubmitSwitch()
-                      }}
-                      className="rounded border px-1.5 py-0.5 text-[10px] font-mono"
-                      style={{
-                        background: 'var(--bg-surface-alt)',
-                        color: 'var(--text-primary)',
-                        borderColor: 'var(--border)',
-                      }}
-                    />
-                  </label>
+                <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                  <div className="flex items-center gap-1.5 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                    <span>切换时间</span>
+                    {switchFrame != null && (
+                      <span className="font-mono" style={{ color: 'var(--text-secondary)' }}>
+                        {switchFrame}F
+                      </span>
+                    )}
+                  </div>
+                  <TimePointInput
+                    layout="narrow"
+                    size="xs"
+                    value={switchFrame}
+                    onChange={(f) => {
+                      setSwitchFrame(f)
+                      setSwitchError(null)
+                    }}
+                    onEnter={(f) => handleSubmitSwitch(f)}
+                    allowEmpty
+                    minFrame={0}
+                    ariaLabelPrefix="切换端点时间"
+                    dataTestId="switch-point-time-input"
+                  />
                 </div>
 
                 <div className="flex items-center gap-1.5">
@@ -785,7 +719,7 @@ export function PhaseTargetPanel({
                   )}
                   <button
                     type="button"
-                    onClick={handleSubmitSwitch}
+                    onClick={() => handleSubmitSwitch()}
                     disabled={previewCandidates.length <= 1 || effectiveSwitchStudentId == null}
                     className="rounded border px-2 py-0.5 text-[10px] font-medium shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
                     style={{

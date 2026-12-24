@@ -1,19 +1,12 @@
-import { useId } from 'react'
-import {
-  formatFrameTimestamp,
-  frameToMs,
-  msToFrame,
-  type TimeSliceDisplayUnit,
-} from '../../domain/damage'
+import { TimePointInput } from '../common/TimePointInput'
+import { formatTimePointDraft } from '../common/timePointModel'
 
 interface DualRangeSliderProps {
   maxFrame: number
   startFrame: number
   endFrame: number
-  displayUnit: TimeSliceDisplayUnit
   markers?: readonly number[]
   onChangeRange: (startFrame: number, endFrame: number) => void
-  onChangeUnit: (unit: TimeSliceDisplayUnit) => void
   onReset: () => void
 }
 
@@ -24,18 +17,19 @@ function formatSecTick(frame: number): string {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
+function formatSegmentedPoint(frame: number): string {
+  const { min, sec, ms, frame: subFrame } = formatTimePointDraft(frame)
+  return `${min}:${sec}.${ms} / ${subFrame}f`
+}
+
 export function DualRangeSlider({
   maxFrame,
   startFrame,
   endFrame,
-  displayUnit,
   markers = [],
   onChangeRange,
-  onChangeUnit,
   onReset,
 }: DualRangeSliderProps) {
-  const startInputId = useId()
-  const endInputId = useId()
   const safeMax = Math.max(1, maxFrame)
   const clampedStart = Math.min(safeMax, Math.max(0, startFrame))
   const clampedEnd = Math.min(safeMax, Math.max(clampedStart, endFrame))
@@ -43,30 +37,8 @@ export function DualRangeSlider({
   const leftPct = (clampedStart / safeMax) * 100
   const rightPct = (clampedEnd / safeMax) * 100
   const spanFrames = clampedEnd - clampedStart
-  const spanMs = frameToMs(spanFrames)
 
   const startThumbOnTop = clampedStart >= safeMax * 0.5
-
-  const maxDisplayValue = displayUnit === 'ms' ? frameToMs(safeMax) : safeMax
-  const startDisplayValue = displayUnit === 'ms' ? frameToMs(clampedStart) : clampedStart
-  const endDisplayValue = displayUnit === 'ms' ? frameToMs(clampedEnd) : clampedEnd
-  const unitLabel = displayUnit === 'ms' ? 'ms' : 'F'
-
-  const handleStartInput = (raw: string) => {
-    if (!raw.trim()) return
-    const num = Number(raw)
-    if (!Number.isFinite(num) || num < 0) return
-    const nextFrame = displayUnit === 'ms' ? msToFrame(num, safeMax) : Math.min(safeMax, Math.trunc(num))
-    onChangeRange(Math.min(nextFrame, clampedEnd), clampedEnd)
-  }
-
-  const handleEndInput = (raw: string) => {
-    if (!raw.trim()) return
-    const num = Number(raw)
-    if (!Number.isFinite(num) || num < 0) return
-    const nextFrame = displayUnit === 'ms' ? msToFrame(num, safeMax) : Math.min(safeMax, Math.trunc(num))
-    onChangeRange(clampedStart, Math.max(nextFrame, clampedStart))
-  }
 
   const tickFrames = [0, 0.25, 0.5, 0.75, 1].map(ratio => Math.round(safeMax * ratio))
 
@@ -133,96 +105,68 @@ export function DualRangeSlider({
 
         <div className="flex justify-between text-[10px] font-mono mt-0.5" style={{ color: 'var(--text-muted)' }}>
           {tickFrames.map((f, i) => (
-            <span key={i}>
-              {displayUnit === 'ms' ? formatSecTick(f) : `${f}F`}
-            </span>
+            <span key={i}>{formatSecTick(f)}</span>
           ))}
         </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto_1fr] gap-2.5 items-end">
         <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            <label htmlFor={startInputId}>起始时间 ({unitLabel})</label>
+          <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <span>起始时间</span>
             <span className="font-mono text-[10px]" style={{ color: 'var(--text-secondary)' }}>
-              {formatFrameTimestamp(clampedStart)} · {displayUnit === 'ms' ? `${clampedStart}F` : `${frameToMs(clampedStart).toLocaleString()} ms`}
+              {formatSegmentedPoint(clampedStart)} · {clampedStart}F
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <input
-              id={startInputId}
-              type="number"
-              aria-label={`起始时间 (${unitLabel})`}
-              min={0}
-              max={endDisplayValue}
-              step={1}
-              value={startDisplayValue}
-              onChange={e => handleStartInput(e.target.value)}
-              className="w-full min-w-0 rounded border px-2 py-1 text-xs font-mono"
-              style={{ background: 'var(--bg-surface-alt)', color: 'var(--text-primary)', borderColor: 'var(--border)' }}
-            />
-            <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--text-muted)' }}>{unitLabel}</span>
-          </div>
+          <TimePointInput
+            layout="wide"
+            size="sm"
+            value={clampedStart}
+            onCommit={(f) => {
+              if (f != null) onChangeRange(Math.min(f, clampedEnd), clampedEnd)
+            }}
+            minFrame={0}
+            maxFrame={clampedEnd}
+            ariaLabelPrefix="起始时间"
+            dataTestId="damage-range-start-time"
+          />
         </div>
 
-        <div className="flex flex-col items-center gap-1.5 px-1">
-          <div className="ba-segmented" role="group" aria-label="时间单位">
+        <div className="flex flex-col items-center gap-1 px-1 pb-0.5">
+          <span className="text-[10px] font-mono text-center" style={{ color: 'var(--text-secondary)' }}>
+            跨度 {formatSegmentedPoint(spanFrames)} ({spanFrames}F)
+          </span>
+          {(clampedStart > 0 || clampedEnd < safeMax) && (
             <button
               type="button"
-              className="ba-segmented-item"
-              data-active={displayUnit === 'ms'}
-              onClick={() => onChangeUnit('ms')}
+              onClick={onReset}
+              className="text-[10px] font-mono underline hover:opacity-80"
+              style={{ color: 'var(--accent)' }}
             >
-              毫秒 (ms)
+              重置范围
             </button>
-            <button
-              type="button"
-              className="ba-segmented-item"
-              data-active={displayUnit === 'frame'}
-              onClick={() => onChangeUnit('frame')}
-            >
-              帧 (F)
-            </button>
-          </div>
-          <div className="flex items-center gap-2 text-[10px] font-mono" style={{ color: 'var(--text-secondary)' }}>
-            <span>
-              跨度 {displayUnit === 'ms' ? `${spanMs.toLocaleString()} ms` : `${spanFrames}F`} ({(spanFrames / 30).toFixed(2)}s)
-            </span>
-            {(clampedStart > 0 || clampedEnd < safeMax) && (
-              <button
-                type="button"
-                onClick={onReset}
-                className="underline hover:opacity-80"
-                style={{ color: 'var(--accent)' }}
-              >
-                重置范围
-              </button>
-            )}
-          </div>
+          )}
         </div>
 
         <div className="flex flex-col gap-1">
-          <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            <label htmlFor={endInputId}>终止时间 ({unitLabel})</label>
+          <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <span>终止时间</span>
             <span className="font-mono text-[10px]" style={{ color: 'var(--text-secondary)' }}>
-              {formatFrameTimestamp(clampedEnd)} · {displayUnit === 'ms' ? `${clampedEnd}F` : `${frameToMs(clampedEnd).toLocaleString()} ms`}
+              {formatSegmentedPoint(clampedEnd)} · {clampedEnd}F
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <input
-              id={endInputId}
-              type="number"
-              aria-label={`终止时间 (${unitLabel})`}
-              min={startDisplayValue}
-              max={maxDisplayValue}
-              step={1}
-              value={endDisplayValue}
-              onChange={e => handleEndInput(e.target.value)}
-              className="w-full min-w-0 rounded border px-2 py-1 text-xs font-mono"
-              style={{ background: 'var(--bg-surface-alt)', color: 'var(--text-primary)', borderColor: 'var(--border)' }}
-            />
-            <span className="text-[11px] font-mono shrink-0" style={{ color: 'var(--text-muted)' }}>{unitLabel}</span>
-          </div>
+          <TimePointInput
+            layout="wide"
+            size="sm"
+            value={clampedEnd}
+            onCommit={(f) => {
+              if (f != null) onChangeRange(clampedStart, Math.max(f, clampedStart))
+            }}
+            minFrame={clampedStart}
+            maxFrame={safeMax}
+            ariaLabelPrefix="终止时间"
+            dataTestId="damage-range-end-time"
+          />
         </div>
       </div>
     </div>

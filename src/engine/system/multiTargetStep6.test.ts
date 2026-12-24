@@ -731,8 +731,11 @@ describe('Step 6 · UI SSR & Real Engine-to-UI Pending AA/NS Override Integratio
       expect(hoverHtml).toContain('phase-single-lock-0')
       expect(hoverHtml).toContain('switch-single-target-hint')
       expect(hoverHtml).toContain('已自动锁定：若藻（泳装）')
-      expect(hoverHtml).toContain('aria-label="切换端点时间"')
-      expect(hoverHtml).toContain('aria-label="切换端点帧"')
+      expect(hoverHtml).toContain('data-testid="switch-point-time-input"')
+      expect(hoverHtml).toContain('aria-label="切换端点时间 分钟"')
+      expect(hoverHtml).toContain('aria-label="切换端点时间 秒"')
+      expect(hoverHtml).toContain('aria-label="切换端点时间 毫秒"')
+      expect(hoverHtml).toContain('aria-label="切换端点时间 秒内帧"')
     } finally {
       useMultiTargetStore.getState().reset()
       useSquadStore.getState().replaceAllSlots(savedSquadSlots)
