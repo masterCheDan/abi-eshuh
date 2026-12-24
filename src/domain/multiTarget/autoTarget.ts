@@ -8,6 +8,7 @@
 
 import bossesJson from '../../data/bosses.min.json'
 import type { BossData, BossUnitTarget } from '../../types/boss'
+import type { SkillEffect, Student } from '../../types/student'
 import { evaluateTargetEligibility, findTargetInPhase, listSelectableTargets } from './catalog'
 import { resolvePhaseAtFrame } from './snapshotV8'
 import type {
@@ -114,6 +115,28 @@ function pickBestDefaultEntry(
  * Lists all confirmed legal direct-selectable targets for team-wide AA / free attack auto-NS
  * in the given boss/difficulty/phase.
  */
+function effectTargetsEnemy(effect: SkillEffect): boolean {
+  if (effect.Type === 'Damage' || effect.Type === 'DamageDebuff') return true
+  const t = effect.Target
+  if (t === 'Enemy') return true
+  return Array.isArray(t) && t.includes('Enemy')
+}
+
+/**
+ * Returns true if the student can automatically attack enemies during battle:
+ * - All Main (STRIKER) students perform normal attacks (AA) and may also have auto NS/SS.
+ * - Support (SPECIAL) students whose NS (P / G) or SS (EP) has enemy-targeting/damage effects.
+ */
+export function canStudentAutoAttackEnemy(student: Student): boolean {
+  if (student.SquadType === 'Main') return true
+  const autoEffects: SkillEffect[] = [
+    ...(student.Skills?.P?.Effects ?? []),
+    ...(student.Skills?.G?.Effects ?? []),
+    ...(student.Skills?.EP?.Effects ?? []),
+  ]
+  return autoEffects.some(effectTargetsEnemy)
+}
+
 export function listTeamAutoTargetCandidates(
   bossId: number,
   difficulty: number,
@@ -178,18 +201,22 @@ export function resolveActivePhaseStartFrame(
 
 /**
  * Finds the active switch point at `frame` within the current phase `(phaseStartFrame, frame]`.
+ * When `studentId` is provided, matches only that student's switch points; when `studentId` is
+ * `undefined`, matches only legacy team-wide switch points (`sw.studentId === undefined`).
  * Switch points strictly after `phaseStartFrame` take effect on their exact release frame
- * until the next switch point or phase transition. The phase starting target (`phaseDefaultFocus`)
- * remains uniquely authoritative at `phaseStartFrame` (frame 0 or any transition `completeFrame`).
+ * until the next switch point or phase transition. The phase starting target remains uniquely
+ * authoritative at `phaseStartFrame` (frame 0 or any transition `completeFrame`).
  */
 export function resolveActiveSwitchPointAtFrame(
   switches: readonly AutoTargetSwitchPoint[] | undefined,
   phaseStartFrame: number,
   frame: number,
+  studentId?: number,
 ): AutoTargetSwitchPoint | null {
   if (!switches || switches.length === 0) return null
   let active: AutoTargetSwitchPoint | null = null
   for (const sw of switches) {
+    if (studentId !== undefined ? sw.studentId !== studentId : sw.studentId !== undefined) continue
     if (sw.frame <= phaseStartFrame || sw.frame > frame) continue
     if (!active || sw.frame >= active.frame) {
       active = sw
@@ -201,18 +228,18 @@ export function resolveActiveSwitchPointAtFrame(
 export type AutoTargetSwitchValidationError =
   | { readonly code: 'invalid_frame' }
   | { readonly code: 'out_of_range'; readonly frame: number; readonly totalFrames: number }
-  | { readonly code: 'duplicate_frame'; readonly frame: number }
+  | { readonly code: 'duplicate_frame'; readonly frame: number; readonly studentId?: number }
   | { readonly code: 'phase_start_frame'; readonly frame: number; readonly phaseIndex: number }
   | { readonly code: 'single_target_phase'; readonly phaseIndex: number; readonly lockedTargetName: string }
   | { readonly code: 'illegal_target'; readonly phaseIndex: number; readonly targetId: string }
 
 /**
- * Validates a single team-wide auto-target switch point before insertion/update:
+ * Validates a single auto-target switch point before insertion/update:
  * - Non-negative safe integer frame within [0, totalFrames]
- * - Phase at `frame` must have >1 legal AA / free auto-NS targets (single-target phases auto-lock)
+ * - Phase at `frame` must have >1 legal AA / free auto-NS / automatic SS targets (single-target phases auto-lock)
  * - Frame must NOT equal the active phase start frame (0 or a transition `completeFrame`)
- * - No duplicate frame (ignoring `editingOriginalFrame` when editing in place)
- * - Target exists and is auto-selectable for AA / free auto-NS in the phase resolved at `frame`
+ * - No duplicate (studentId, frame) pair — different students MAY switch on the same frame
+ * - Target exists and is auto-selectable for AA / free auto-NS / automatic SS in the phase resolved at `frame`
  */
 export function validateAutoTargetSwitchPoint(params: {
   readonly bossId: number
@@ -223,9 +250,11 @@ export function validateAutoTargetSwitchPoint(params: {
   readonly existingSwitches: readonly AutoTargetSwitchPoint[]
   readonly frame: number
   readonly targetId: string
+  readonly studentId?: number
+  readonly editingOriginalKey?: { readonly frame: number; readonly studentId?: number } | null
   readonly editingOriginalFrame?: number | null
 }): AutoTargetSwitchValidationError | null {
-  const { frame, targetId } = params
+  const { frame, targetId, studentId } = params
   if (!Number.isSafeInteger(frame) || frame < 0) {
     return { code: 'invalid_frame' }
   }
@@ -246,11 +275,16 @@ export function validateAutoTargetSwitchPoint(params: {
   if (frame === phaseStartFrame) {
     return { code: 'phase_start_frame', frame, phaseIndex }
   }
+  const origFrame = params.editingOriginalKey ? params.editingOriginalKey.frame : params.editingOriginalFrame
+  const origStudentId = params.editingOriginalKey ? params.editingOriginalKey.studentId : studentId
   const hasDuplicate = params.existingSwitches.some(
-    (sw) => sw.frame === frame && sw.frame !== params.editingOriginalFrame,
+    (sw) =>
+      sw.frame === frame &&
+      sw.studentId === studentId &&
+      !(origFrame != null && sw.frame === origFrame && sw.studentId === origStudentId),
   )
   if (hasDuplicate) {
-    return { code: 'duplicate_frame', frame }
+    return { code: 'duplicate_frame', frame, ...(studentId !== undefined ? { studentId } : {}) }
   }
   const entry = findTargetInPhase(params.bossId, params.difficulty, phaseIndex, targetId)
   if (!entry) {
@@ -435,23 +469,24 @@ export function resolveAutoTarget(context: AutoTargetContext): AutoTargetResolut
     }
   }
 
-  // 5. Active team-wide auto-target switch point within the current phase (reset on phase transition)
+  // 5. Per-student active switch point within the current phase (reset on phase transition)
   const phaseStartFrame = resolveActivePhaseStartFrame(
     context.startingPhaseIndex,
     context.phaseTransitions,
     phaseIndex,
   )
-  const activeSwitch = resolveActiveSwitchPointAtFrame(
+  const studentActiveSwitch = resolveActiveSwitchPointAtFrame(
     context.autoTargetSwitches,
     phaseStartFrame,
     context.frame,
+    context.studentId,
   )
-  if (activeSwitch) {
-    if (candidateIds.includes(activeSwitch.targetId)) {
+  if (studentActiveSwitch) {
+    if (candidateIds.includes(studentActiveSwitch.targetId)) {
       return {
         status: 'resolved',
         phaseIndex,
-        targetId: activeSwitch.targetId,
+        targetId: studentActiveSwitch.targetId,
         source: 'auto_target_switch',
         advanceAttackCycle: true,
         allowStateTrigger: true,
@@ -461,7 +496,46 @@ export function resolveAutoTarget(context: AutoTargetContext): AutoTargetResolut
     return pending(phaseIndex, 'focus_invalid_for_phase_or_skill', candidateIds)
   }
 
-  // 6. Player-configured phase starting focus
+  // 6. Per-student phase starting focus (overrides legacy team-wide config)
+  const studentFocusTargetId = context.studentPhaseDefaultFocus?.[context.studentId]?.[phaseIndex]
+  if (studentFocusTargetId !== undefined) {
+    if (candidateIds.includes(studentFocusTargetId)) {
+      return {
+        status: 'resolved',
+        phaseIndex,
+        targetId: studentFocusTargetId,
+        source: 'phase_focus',
+        advanceAttackCycle: true,
+        allowStateTrigger: true,
+        includeInConfirmedDamage: true,
+      }
+    }
+    return pending(phaseIndex, 'focus_invalid_for_phase_or_skill', candidateIds)
+  }
+
+  // 7. Legacy team-wide active switch point (fallback when student has no personal switch or focus)
+  const legacyActiveSwitch = resolveActiveSwitchPointAtFrame(
+    context.autoTargetSwitches,
+    phaseStartFrame,
+    context.frame,
+    undefined,
+  )
+  if (legacyActiveSwitch) {
+    if (candidateIds.includes(legacyActiveSwitch.targetId)) {
+      return {
+        status: 'resolved',
+        phaseIndex,
+        targetId: legacyActiveSwitch.targetId,
+        source: 'auto_target_switch',
+        advanceAttackCycle: true,
+        allowStateTrigger: true,
+        includeInConfirmedDamage: true,
+      }
+    }
+    return pending(phaseIndex, 'focus_invalid_for_phase_or_skill', candidateIds)
+  }
+
+  // 8. Legacy team-wide phase starting focus (fallback when student has no personal setting)
   const focusTargetId = context.phaseDefaultFocus?.[phaseIndex]
   if (focusTargetId !== undefined) {
     if (candidateIds.includes(focusTargetId)) {
@@ -478,7 +552,7 @@ export function resolveAutoTarget(context: AutoTargetContext): AutoTargetResolut
     return pending(phaseIndex, 'focus_invalid_for_phase_or_skill', candidateIds)
   }
 
-  // 7. Automatic default lock: primary boss -> stable internal unit ID / catalog order
+  // 9. Automatic default lock: primary boss -> stable internal unit ID / catalog order
   const defaultPick = pickBestDefaultEntry(
     autoLegalEntries.map((item) => item.entry),
     context.bossId,

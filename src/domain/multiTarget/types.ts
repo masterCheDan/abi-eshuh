@@ -208,16 +208,23 @@ export interface PhaseTransitionEvent {
 }
 
 /**
- * A team-wide auto-target (AA / free auto-NS) switch point at a specific release frame.
- * Takes effect at `frame` (cast/release time >= `frame`) until the next switch point
- * in the same phase or until a phase transition resets to the new phase's starting focus.
+ * An auto-target (AA / free auto-NS / automatic offensive SS) switch point at a specific release frame.
+ * Bound to a specific student (`studentId > 0`); takes effect at `frame` (strictly after phase start)
+ * until that student's next switch point in the same phase or until a phase transition resets to
+ * that student's new-phase starting target.
+ * `studentId` is omitted only for legacy team-wide switch points imported from older v8 plans.
  */
 export interface AutoTargetSwitchPoint {
   /** Release frame (30fps, non-negative integer) at which the target switch takes effect. */
   readonly frame: number
   /** Target catalog entry ID (must be legal for the active phase at `frame`). */
   readonly targetId: string
+  /** Owning student ID (omitted only for legacy team-wide switch points). */
+  readonly studentId?: number
 }
+
+/** Per-student per-phase primary attack target map: studentId -> (phaseIndex -> targetId). */
+export type StudentPhaseDefaultFocusMap = Readonly<Record<number, Readonly<Record<number, string>>>>
 
 export interface PerCastTargetOverride {
   /** Stable attack/event ID bound to a specific cast; never silently re-bound on reorder. */
@@ -254,9 +261,11 @@ export interface MultiTargetTimelineSnapshotV8 {
   readonly startingPhaseIndex: number
   /** Strictly increasing frames and strictly increasing one-way `toPhaseIndex`. */
   readonly phaseTransitions: readonly PhaseTransitionEvent[]
-  /** Optional default focus targetId per 0-based phase index. */
+  /** Legacy team-wide default focus targetId per 0-based phase index (fallback when student has no personal focus). */
   readonly phaseDefaultFocus: Readonly<Record<number, string>>
-  /** Optional team-wide auto-target switch points (AA / free auto-NS), sorted by unique frame. */
+  /** Per-student phase starting primary attack target: studentId -> (phaseIndex -> targetId). */
+  readonly studentPhaseDefaultFocus?: StudentPhaseDefaultFocusMap
+  /** Per-student (and legacy team-wide) auto-target switch points, unique per (studentId, frame). */
   readonly autoTargetSwitches?: readonly AutoTargetSwitchPoint[]
   /** Per-cast manual overrides for AA / auto-NS (legacy compatibility; new plans do not generate). */
   readonly perCastOverrides: readonly PerCastTargetOverride[]
@@ -461,8 +470,11 @@ export interface AutoTargetContext {
    */
   readonly conditionResolvedTargetId?: string
   readonly forcedDirective?: ForcedTargetDirective
+  /** Legacy team-wide phase starting focus (fallback when student has no personal setting). */
   readonly phaseDefaultFocus?: Readonly<Record<number, string>>
-  /** Team-wide auto-target switch points (frame-scoped within each phase; reset on phase transition). */
+  /** Per-student phase starting primary attack target: studentId -> (phaseIndex -> targetId). */
+  readonly studentPhaseDefaultFocus?: StudentPhaseDefaultFocusMap
+  /** Per-student (and legacy team-wide) auto-target switch points (reset on phase transition). */
   readonly autoTargetSwitches?: readonly AutoTargetSwitchPoint[]
   readonly perCastOverride?: PerCastTargetOverride
   /** Expected castId of this attack instance to verify override binding. */

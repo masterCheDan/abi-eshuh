@@ -51,6 +51,7 @@ export interface MultiTargetSharePayload {
   startingPhaseIndex: number
   phaseTransitions: PhaseTransitionEvent[]
   phaseDefaultFocus: Record<number, string>
+  studentPhaseDefaultFocus?: Record<number, Record<number, string>>
   autoTargetSwitches?: AutoTargetSwitchPoint[]
   perCastOverrides: PerCastTargetOverride[]
   crabConfig?: CrabConfig
@@ -83,7 +84,8 @@ interface V8ExtensionWire {
   sp?: number
   tr?: Array<[number, number]>
   fc?: Record<string, string>
-  sw?: Array<[number, string]>
+  sfc?: Record<string, Record<string, string>>
+  sw?: Array<[number, string] | [number, string, number]>
   ov?: PerCastTargetOverride[]
   ev?: V8EventExtensionWire[]
   cr?: CrabConfig
@@ -280,21 +282,52 @@ export function encodeBytes(
       }
       if (Object.keys(fc).length > 0) wire.fc = fc
     }
+    if (multiTarget.studentPhaseDefaultFocus) {
+      const sfc: Record<string, Record<string, string>> = {}
+      for (const [sidKey, phaseMap] of Object.entries(multiTarget.studentPhaseDefaultFocus)) {
+        const sid = Number(sidKey)
+        if (!isNonNegInt(sid) || sid < 1 || !phaseMap || typeof phaseMap !== 'object') {
+          throw new Error('Invalid studentPhaseDefaultFocus in v8 share payload')
+        }
+        const cleanPhases: Record<string, string> = {}
+        for (const [pKey, targetId] of Object.entries(phaseMap)) {
+          const pIdx = Number(pKey)
+          if (!isNonNegInt(pIdx) || typeof targetId !== 'string' || targetId.length === 0) {
+            throw new Error('Invalid studentPhaseDefaultFocus entry in v8 share payload')
+          }
+          cleanPhases[String(pIdx)] = targetId
+        }
+        if (Object.keys(cleanPhases).length > 0) {
+          sfc[String(sid)] = cleanPhases
+        }
+      }
+      if (Object.keys(sfc).length > 0) wire.sfc = sfc
+    }
     if (multiTarget.autoTargetSwitches && multiTarget.autoTargetSwitches.length > 0) {
-      const sortedSwitches = [...multiTarget.autoTargetSwitches].sort((a, b) => a.frame - b.frame)
-      const seenFrames = new Set<number>()
-      const swWire: Array<[number, string]> = []
+      const sortedSwitches = [...multiTarget.autoTargetSwitches].sort(
+        (a, b) => a.frame - b.frame || (a.studentId ?? 0) - (b.studentId ?? 0),
+      )
+      const seenKeys = new Set<string>()
+      const swWire: Array<[number, string] | [number, string, number]> = []
       for (const item of sortedSwitches) {
+        const validStudent =
+          item.studentId === undefined || (isNonNegInt(item.studentId) && item.studentId >= 1)
+        const key = `${item.studentId ?? 'team'}:${item.frame}`
         if (
           !isNonNegInt(item.frame) ||
           typeof item.targetId !== 'string' ||
           item.targetId.length === 0 ||
-          seenFrames.has(item.frame)
+          !validStudent ||
+          seenKeys.has(key)
         ) {
           throw new Error('Invalid autoTargetSwitches in v8 share payload')
         }
-        seenFrames.add(item.frame)
-        swWire.push([item.frame, item.targetId])
+        seenKeys.add(key)
+        swWire.push(
+          item.studentId !== undefined
+            ? [item.frame, item.targetId, item.studentId]
+            : [item.frame, item.targetId],
+        )
       }
       if (swWire.length > 0) wire.sw = swWire
     }
@@ -394,22 +427,58 @@ export function decodeBytes(bytes: Uint8Array): ImportDataV8 | null {
       }
     }
 
-    const autoTargetSwitches: AutoTargetSwitchPoint[] = []
-    if (wire.sw !== undefined) {
-      if (!Array.isArray(wire.sw)) return null
-      let prevSwitchFrame = -1
-      for (const pair of wire.sw) {
-        if (!Array.isArray(pair) || pair.length !== 2) return null
-        const [frame, targetId] = pair
+    const studentPhaseDefaultFocus: Record<number, Record<number, string>> = {}
+    if (wire.sfc !== undefined) {
+      if (!wire.sfc || typeof wire.sfc !== 'object' || Array.isArray(wire.sfc)) return null
+      for (const [sidKey, phaseMap] of Object.entries(wire.sfc)) {
+        const studentId = Number(sidKey)
         if (
-          typeof frame !== 'number' || !Number.isSafeInteger(frame) || frame <= prevSwitchFrame ||
-          typeof targetId !== 'string' || targetId.length === 0
+          !Number.isSafeInteger(studentId) ||
+          studentId < 1 ||
+          !phaseMap ||
+          typeof phaseMap !== 'object' ||
+          Array.isArray(phaseMap)
         ) {
           return null
         }
-        autoTargetSwitches.push({ frame, targetId })
-        prevSwitchFrame = frame
+        const cleanPhases: Record<number, string> = {}
+        for (const [pKey, targetId] of Object.entries(phaseMap)) {
+          const phaseIdx = Number(pKey)
+          if (!Number.isInteger(phaseIdx) || phaseIdx < 0 || typeof targetId !== 'string' || targetId.length === 0) {
+            return null
+          }
+          cleanPhases[phaseIdx] = targetId
+        }
+        if (Object.keys(cleanPhases).length > 0) {
+          studentPhaseDefaultFocus[studentId] = cleanPhases
+        }
       }
+    }
+
+    const autoTargetSwitches: AutoTargetSwitchPoint[] = []
+    if (wire.sw !== undefined) {
+      if (!Array.isArray(wire.sw)) return null
+      const seenKeys = new Set<string>()
+      for (const tuple of wire.sw) {
+        if (!Array.isArray(tuple) || (tuple.length !== 2 && tuple.length !== 3)) return null
+        const [frame, targetId, studentId] = tuple
+        if (
+          typeof frame !== 'number' || !Number.isSafeInteger(frame) || frame < 0 ||
+          typeof targetId !== 'string' || targetId.length === 0 ||
+          (studentId !== undefined && (typeof studentId !== 'number' || !Number.isSafeInteger(studentId) || studentId < 1))
+        ) {
+          return null
+        }
+        const key = `${studentId ?? 'team'}:${frame}`
+        if (seenKeys.has(key)) return null
+        seenKeys.add(key)
+        autoTargetSwitches.push({
+          frame,
+          targetId,
+          ...(studentId !== undefined ? { studentId } : {}),
+        })
+      }
+      autoTargetSwitches.sort((a, b) => a.frame - b.frame || (a.studentId ?? 0) - (b.studentId ?? 0))
     }
 
     const perCastOverrides: PerCastTargetOverride[] = []
@@ -482,6 +551,7 @@ export function decodeBytes(bytes: Uint8Array): ImportDataV8 | null {
         startingPhaseIndex,
         phaseTransitions,
         phaseDefaultFocus,
+        studentPhaseDefaultFocus,
         autoTargetSwitches,
         perCastOverrides,
         ...(crabConfig ? { crabConfig } : {}),

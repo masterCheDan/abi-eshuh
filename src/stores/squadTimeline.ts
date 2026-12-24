@@ -9,6 +9,7 @@
 import { useSquadStore, loadSnapshot } from './useSquadStore'
 import { useTimelineStore } from './useTimelineStore'
 import { useNsSchedulingStore } from './useNsSchedulingStore'
+import { useMultiTargetStore } from './useMultiTargetStore'
 import { simulationTransaction } from './simulationTransaction'
 import type { SquadMode } from '../types/squad'
 import type { Student } from '../types/student'
@@ -19,25 +20,34 @@ export function setMode(mode: SquadMode): void {
     useSquadStore.getState().setModeConfig(mode)
     useTimelineStore.getState().initLanes(mode)
     useNsSchedulingStore.getState().resize(useSquadStore.getState().config.slots.map(slot => slot.student?.Id ?? null))
+    useMultiTargetStore.getState().clearAllStudentTargets()
   })
 }
 
 /** 分配学生到指定位置：同时写入 squad 槽位与时间轴轨道。 */
 export function assignStudent(slotIndex: number, student: Student): void {
   simulationTransaction(() => {
+    const prevStudentId = useSquadStore.getState().config.slots[slotIndex]?.student?.Id ?? null
     useSquadStore.getState().assignSlotConfig(slotIndex, student)
     useTimelineStore.getState().assignSlot(slotIndex, student)
     // A mode belongs to a configured student, not a physical slot reused by another student.
     useNsSchedulingStore.getState().clearSlot(slotIndex)
+    if (prevStudentId !== null && prevStudentId !== student.Id) {
+      useMultiTargetStore.getState().removeStudentTargets(prevStudentId)
+    }
   })
 }
 
 /** 从位置移除学生：同时清空 squad 槽位与时间轴轨道（含技能）。 */
 export function removeStudent(slotIndex: number): void {
   simulationTransaction(() => {
+    const prevStudentId = useSquadStore.getState().config.slots[slotIndex]?.student?.Id ?? null
     useSquadStore.getState().removeSlotConfig(slotIndex)
     useTimelineStore.getState().unassignSlot(slotIndex)
     useNsSchedulingStore.getState().clearSlot(slotIndex)
+    if (prevStudentId !== null) {
+      useMultiTargetStore.getState().removeStudentTargets(prevStudentId)
+    }
   })
 }
 

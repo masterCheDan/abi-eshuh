@@ -27,7 +27,10 @@ export const MULTI_TARGET_LS_KEY = 'abi-multi-target-v1'
 export interface MultiTargetPlanConfig {
   startingPhaseIndex: number
   phaseTransitions: PhaseTransitionEvent[]
+  /** Legacy team-wide phase starting focus (fallback when a student has no personal focus). */
   phaseDefaultFocus: Record<number, string>
+  /** Per-student per-phase primary attack target: studentId -> (phaseIndex -> targetId). */
+  studentPhaseDefaultFocus?: Record<number, Record<number, string>>
   autoTargetSwitches: AutoTargetSwitchPoint[]
   perCastOverrides: PerCastTargetOverride[]
   crabConfig?: CrabConfig
@@ -38,6 +41,7 @@ export function defaultMultiTargetPlanConfig(): MultiTargetPlanConfig {
     startingPhaseIndex: 0,
     phaseTransitions: [],
     phaseDefaultFocus: {},
+    studentPhaseDefaultFocus: {},
     autoTargetSwitches: [],
     perCastOverrides: [],
   }
@@ -45,10 +49,14 @@ export function defaultMultiTargetPlanConfig(): MultiTargetPlanConfig {
 
 export function isMultiTargetConfigDefault(config: MultiTargetPlanConfig | null | undefined): boolean {
   if (!config) return true
+  const hasStudentFocus = Object.values(config.studentPhaseDefaultFocus ?? {}).some(
+    (phaseMap) => Object.keys(phaseMap).length > 0,
+  )
   return (
     config.startingPhaseIndex === 0 &&
     config.phaseTransitions.length === 0 &&
     Object.keys(config.phaseDefaultFocus).length === 0 &&
+    !hasStudentFocus &&
     (config.autoTargetSwitches?.length ?? 0) === 0 &&
     config.perCastOverrides.length === 0
   )
@@ -122,30 +130,69 @@ export function sanitizeMultiTargetPlanConfig(raw: unknown): MultiTargetPlanConf
     }
   }
 
-  const autoTargetSwitchesByFrame = new Map<number, string>()
+  const studentPhaseDefaultFocus: Record<number, Record<number, string>> = {}
+  if (
+    obj.studentPhaseDefaultFocus &&
+    typeof obj.studentPhaseDefaultFocus === 'object' &&
+    !Array.isArray(obj.studentPhaseDefaultFocus)
+  ) {
+    for (const [studentKey, phaseMap] of Object.entries(obj.studentPhaseDefaultFocus as Record<string, unknown>)) {
+      const studentId = Number(studentKey)
+      if (
+        !Number.isSafeInteger(studentId) ||
+        studentId < 1 ||
+        !phaseMap ||
+        typeof phaseMap !== 'object' ||
+        Array.isArray(phaseMap)
+      ) {
+        continue
+      }
+      const cleanPhaseMap: Record<number, string> = {}
+      for (const [phaseKey, value] of Object.entries(phaseMap as Record<string, unknown>)) {
+        const idx = Number(phaseKey)
+        if (Number.isInteger(idx) && idx >= 0 && typeof value === 'string' && value.length > 0) {
+          cleanPhaseMap[idx] = value
+        }
+      }
+      if (Object.keys(cleanPhaseMap).length > 0) {
+        studentPhaseDefaultFocus[studentId] = cleanPhaseMap
+      }
+    }
+  }
+
+  const autoTargetSwitchesByKey = new Map<string, AutoTargetSwitchPoint>()
   if (Array.isArray(obj.autoTargetSwitches)) {
     for (const item of obj.autoTargetSwitches) {
       if (!item || typeof item !== 'object') continue
       const sw = item as Partial<AutoTargetSwitchPoint>
+      const validStudentId =
+        sw.studentId === undefined || (typeof sw.studentId === 'number' && Number.isSafeInteger(sw.studentId) && sw.studentId >= 1)
       if (
         typeof sw.frame === 'number' &&
         Number.isSafeInteger(sw.frame) &&
         sw.frame >= 0 &&
         typeof sw.targetId === 'string' &&
-        sw.targetId.length > 0
+        sw.targetId.length > 0 &&
+        validStudentId
       ) {
-        autoTargetSwitchesByFrame.set(sw.frame, sw.targetId)
+        const key = `${sw.studentId ?? 'team'}:${sw.frame}`
+        autoTargetSwitchesByKey.set(key, {
+          frame: sw.frame,
+          targetId: sw.targetId,
+          ...(sw.studentId !== undefined ? { studentId: sw.studentId } : {}),
+        })
       }
     }
   }
-  const autoTargetSwitches: AutoTargetSwitchPoint[] = [...autoTargetSwitchesByFrame.entries()]
-    .map(([frame, targetId]) => ({ frame, targetId }))
-    .sort((a, b) => a.frame - b.frame)
+  const autoTargetSwitches: AutoTargetSwitchPoint[] = [...autoTargetSwitchesByKey.values()].sort(
+    (a, b) => a.frame - b.frame || (a.studentId ?? 0) - (b.studentId ?? 0),
+  )
 
   return {
     startingPhaseIndex,
     phaseTransitions,
     phaseDefaultFocus,
+    studentPhaseDefaultFocus,
     autoTargetSwitches,
     perCastOverrides,
   }
@@ -181,8 +228,15 @@ interface MultiTargetStoreState {
   upsertPhaseTransition: (toPhaseIndex: number, completeFrame: number) => void
   removePhaseTransition: (toPhaseIndex: number) => void
   setPhaseDefaultFocus: (phaseIndex: number, targetId: string | undefined) => void
-  upsertAutoTargetSwitch: (point: AutoTargetSwitchPoint, replaceFrame?: number) => void
-  removeAutoTargetSwitch: (frame: number) => void
+  setStudentPhaseDefaultFocus: (studentId: number, phaseIndex: number, targetId: string | undefined) => void
+  clearLegacyTeamFocus: () => void
+  removeStudentTargets: (studentId: number) => void
+  clearAllStudentTargets: () => void
+  upsertAutoTargetSwitch: (
+    point: AutoTargetSwitchPoint,
+    replaceKey?: number | { frame: number; studentId?: number },
+  ) => void
+  removeAutoTargetSwitch: (frame: number, studentId?: number) => void
   reconcileAutoTargetSwitches: (bossId: number, difficulty: number, totalFrames?: number) => void
   upsertPerCastOverride: (override: PerCastTargetOverride) => void
   removePerCastOverride: (castId: string) => void
@@ -266,16 +320,92 @@ export const useMultiTargetStore = create<MultiTargetStoreState>((set) => ({
       }
     }),
 
-  upsertAutoTargetSwitch: (point, replaceFrame) =>
+  setStudentPhaseDefaultFocus: (studentId, phaseIndex, targetId) =>
+    set((state) => {
+      if (!Number.isSafeInteger(studentId) || studentId < 1) return state
+      const currentAll = state.config.studentPhaseDefaultFocus ?? {}
+      const nextForStudent = { ...(currentAll[studentId] ?? {}) }
+      if (!targetId) delete nextForStudent[phaseIndex]
+      else nextForStudent[phaseIndex] = targetId
+      const nextAll = { ...currentAll }
+      if (Object.keys(nextForStudent).length === 0) delete nextAll[studentId]
+      else nextAll[studentId] = nextForStudent
+      return {
+        config: {
+          ...state.config,
+          studentPhaseDefaultFocus: nextAll,
+        },
+      }
+    }),
+
+  clearLegacyTeamFocus: () =>
+    set((state) => {
+      const hasLegacyFocus = Object.keys(state.config.phaseDefaultFocus).length > 0
+      const hasLegacySwitches = state.config.autoTargetSwitches.some((sw) => sw.studentId === undefined)
+      if (!hasLegacyFocus && !hasLegacySwitches) return state
+      return {
+        config: {
+          ...state.config,
+          phaseDefaultFocus: {},
+          autoTargetSwitches: state.config.autoTargetSwitches.filter((sw) => sw.studentId !== undefined),
+        },
+      }
+    }),
+
+  removeStudentTargets: (studentId) =>
+    set((state) => {
+      const currentAll = state.config.studentPhaseDefaultFocus ?? {}
+      const hasFocus = studentId in currentAll
+      const hasSwitches = state.config.autoTargetSwitches.some((sw) => sw.studentId === studentId)
+      if (!hasFocus && !hasSwitches) return state
+      const nextAll = { ...currentAll }
+      delete nextAll[studentId]
+      return {
+        config: {
+          ...state.config,
+          studentPhaseDefaultFocus: nextAll,
+          autoTargetSwitches: state.config.autoTargetSwitches.filter((sw) => sw.studentId !== studentId),
+        },
+      }
+    }),
+
+  clearAllStudentTargets: () =>
+    set((state) => {
+      const hasStudentFocus = Object.keys(state.config.studentPhaseDefaultFocus ?? {}).length > 0
+      const hasStudentSwitches = state.config.autoTargetSwitches.some((sw) => sw.studentId !== undefined)
+      if (!hasStudentFocus && !hasStudentSwitches) return state
+      return {
+        config: {
+          ...state.config,
+          studentPhaseDefaultFocus: {},
+          autoTargetSwitches: state.config.autoTargetSwitches.filter((sw) => sw.studentId === undefined),
+        },
+      }
+    }),
+
+  upsertAutoTargetSwitch: (point, replaceKey) =>
     set((state) => {
       const safeFrame = Math.max(0, Math.trunc(point.frame))
       if (!point.targetId) return state
-      const filtered = state.config.autoTargetSwitches.filter(
-        (sw) => sw.frame !== safeFrame && (replaceFrame === undefined || sw.frame !== replaceFrame),
-      )
-      const next = [...filtered, { frame: safeFrame, targetId: point.targetId }].sort(
-        (a, b) => a.frame - b.frame,
-      )
+      const safeStudentId =
+        point.studentId !== undefined && Number.isSafeInteger(point.studentId) && point.studentId >= 1
+          ? point.studentId
+          : undefined
+      const origFrame = typeof replaceKey === 'number' ? replaceKey : replaceKey?.frame
+      const origStudentId = typeof replaceKey === 'number' ? safeStudentId : replaceKey?.studentId
+      const filtered = state.config.autoTargetSwitches.filter((sw) => {
+        if (sw.frame === safeFrame && sw.studentId === safeStudentId) return false
+        if (origFrame !== undefined && sw.frame === origFrame && sw.studentId === origStudentId) return false
+        return true
+      })
+      const next: AutoTargetSwitchPoint[] = [
+        ...filtered,
+        {
+          frame: safeFrame,
+          targetId: point.targetId,
+          ...(safeStudentId !== undefined ? { studentId: safeStudentId } : {}),
+        },
+      ].sort((a, b) => a.frame - b.frame || (a.studentId ?? 0) - (b.studentId ?? 0))
       return {
         config: {
           ...state.config,
@@ -284,11 +414,13 @@ export const useMultiTargetStore = create<MultiTargetStoreState>((set) => ({
       }
     }),
 
-  removeAutoTargetSwitch: (frame) =>
+  removeAutoTargetSwitch: (frame, studentId) =>
     set((state) => ({
       config: {
         ...state.config,
-        autoTargetSwitches: state.config.autoTargetSwitches.filter((sw) => sw.frame !== frame),
+        autoTargetSwitches: state.config.autoTargetSwitches.filter(
+          (sw) => !(sw.frame === frame && sw.studentId === studentId),
+        ),
       },
     })),
 
@@ -418,6 +550,24 @@ export const useMultiTargetStore = create<MultiTargetStoreState>((set) => ({
           }
         }
       }
+      const studentPhaseDefaultFocus: Record<number, Record<number, string>> = {}
+      for (const [studentKey, phaseMap] of Object.entries(state.config.studentPhaseDefaultFocus ?? {})) {
+        const studentId = Number(studentKey)
+        if (!Number.isSafeInteger(studentId) || studentId < 1) continue
+        const cleanPhaseMap: Record<number, string> = {}
+        for (const [phaseKey, targetId] of Object.entries(phaseMap)) {
+          const phaseIdx = Number(phaseKey)
+          if (Number.isInteger(phaseIdx) && phaseIdx >= 0 && phaseIdx <= maxPhase) {
+            const entry = findTargetInPhase(bossId, difficulty, phaseIdx, targetId)
+            if (entry && evaluateTargetEligibility(entry, 'AA', 'attack', { requireDirectSelectable: true }).autoSelectable) {
+              cleanPhaseMap[phaseIdx] = targetId
+            }
+          }
+        }
+        if (Object.keys(cleanPhaseMap).length > 0) {
+          studentPhaseDefaultFocus[studentId] = cleanPhaseMap
+        }
+      }
       const autoTargetSwitches = state.config.autoTargetSwitches.filter((sw) => {
         const phaseIdx = resolvePhaseAtFrame(startingPhaseIndex, phaseTransitions, sw.frame)
         const phaseStartFrame = resolveActivePhaseStartFrame(startingPhaseIndex, phaseTransitions, phaseIdx)
@@ -442,6 +592,7 @@ export const useMultiTargetStore = create<MultiTargetStoreState>((set) => ({
           startingPhaseIndex,
           phaseTransitions,
           phaseDefaultFocus,
+          studentPhaseDefaultFocus,
           autoTargetSwitches,
           perCastOverrides,
         },

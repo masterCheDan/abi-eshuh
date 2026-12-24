@@ -184,6 +184,12 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
         startingPhaseIndex: rawMt.startingPhaseIndex,
         phaseTransitions: structuredClone(rawMt.phaseTransitions) as MultiTargetPlanConfig['phaseTransitions'],
         phaseDefaultFocus: structuredClone(rawMt.phaseDefaultFocus) as MultiTargetPlanConfig['phaseDefaultFocus'],
+        studentPhaseDefaultFocus:
+          rawMt.studentPhaseDefaultFocus &&
+          typeof rawMt.studentPhaseDefaultFocus === 'object' &&
+          !Array.isArray(rawMt.studentPhaseDefaultFocus)
+            ? (structuredClone(rawMt.studentPhaseDefaultFocus) as Record<number, Record<number, string>>)
+            : {},
         autoTargetSwitches: Array.isArray(rawMt.autoTargetSwitches)
           ? (structuredClone(rawMt.autoTargetSwitches) as MultiTargetPlanConfig['autoTargetSwitches'])
           : [],
@@ -198,6 +204,7 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
           startingPhaseIndex: multiTarget.startingPhaseIndex,
           phaseTransitions: multiTarget.phaseTransitions,
           phaseDefaultFocus: multiTarget.phaseDefaultFocus,
+          studentPhaseDefaultFocus: multiTarget.studentPhaseDefaultFocus,
           autoTargetSwitches: multiTarget.autoTargetSwitches,
           perCastOverrides: multiTarget.perCastOverrides,
           ...(multiTarget.crabConfig ? { crabConfig: multiTarget.crabConfig } : {}),
@@ -298,6 +305,7 @@ export function preparePlanImport(decoded: { version: string; data: unknown }, s
         startingPhaseIndex: migrated.snapshot.startingPhaseIndex,
         phaseTransitions: [...migrated.snapshot.phaseTransitions],
         phaseDefaultFocus: { ...migrated.snapshot.phaseDefaultFocus },
+        studentPhaseDefaultFocus: {},
         autoTargetSwitches: [...(migrated.snapshot.autoTargetSwitches ?? [])],
         perCastOverrides: [...migrated.snapshot.perCastOverrides],
       }

@@ -126,43 +126,54 @@ export class EffectScheduler {
     const catalog = env && env.bossId > 0 ? getBossDifficultyCatalog(env.bossId, env.difficulty) : null
     let resolvedGroups: readonly TargetGroupEntry[] | undefined = intent.targetGroups
 
+    const isAutomaticTrigger =
+      intent.trigger?.source === 'automatic' || intent.triggerSource === 'automatic'
+    const hasEnemySkillEffect = skill.effects.some(
+      (e) =>
+        e.Type === 'Damage' ||
+        e.Type === 'DamageDebuff' ||
+        rules.targeting.normalizedTargets(e).includes('Enemy'),
+    )
+
     if (
       env &&
       catalog &&
       env.bossId !== 14 &&
       env.multiTarget &&
       (!resolvedGroups || resolvedGroups.length === 0) &&
-      intent.targetIds.includes(-1)
+      (intent.targetIds.includes(-1) || (isAutomaticTrigger && hasEnemySkillEffect))
     ) {
       const startPhase = env.multiTarget.startingPhaseIndex ?? env.damage?.bossPhaseIndex ?? 0
       const transitions = env.multiTarget.phaseTransitions ?? []
       const interaction = intent.targetInteraction ?? 'attack'
-      if (skill.action === 'NS') {
+      if (skill.action === 'NS' || (skill.action === 'SS' && isAutomaticTrigger)) {
+        const autoAction: 'NS' | 'SS' = skill.action === 'SS' ? 'SS' : 'NS'
         const override = env.multiTarget.perCastOverrides?.find(
           (o) =>
             o.castId === intent.id ||
-            (o.studentId === intent.issuerId && o.action === 'NS' && o.frame === frame),
+            (o.studentId === intent.issuerId && o.action === autoAction && o.frame === frame),
         )
-        const autoNs = resolveAutoTarget({
+        const autoResolved = resolveAutoTarget({
           bossId: env.bossId,
           difficulty: catalog.difficulty,
           startingPhaseIndex: startPhase,
           phaseTransitions: transitions,
           frame,
           studentId: intent.issuerId,
-          action: 'NS',
+          action: autoAction,
           interaction,
           condition: 'free',
           phaseDefaultFocus: env.multiTarget.phaseDefaultFocus,
+          studentPhaseDefaultFocus: env.multiTarget.studentPhaseDefaultFocus,
           autoTargetSwitches: env.multiTarget.autoTargetSwitches,
           perCastOverride: override,
           castId: intent.id,
         })
-        if (autoNs.status === 'resolved') {
-          resolvedGroups = [{ targetId: autoNs.targetId }]
+        if (autoResolved.status === 'resolved') {
+          resolvedGroups = [{ targetId: autoResolved.targetId }]
         } else {
           effectiveSelectionStatus = 'pending_selection'
-          effectiveSelectionReason = autoNs.reason
+          effectiveSelectionReason = autoResolved.reason
         }
       } else if (skill.action === 'EX' || skill.action === 'SS') {
         const activePhase = resolvePhaseAtFrame(startPhase, transitions, frame)

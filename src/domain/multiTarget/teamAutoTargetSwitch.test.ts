@@ -12,7 +12,7 @@ import { decodeShareCode } from '../../utils/shareCode'
 import * as v8 from '../../utils/shareCode/v8'
 import { createEmptyPlanRecord } from '../../stores/currentPlan'
 import { restorePlanCodeIntoStores } from '../../stores/planTransfer'
-import { assignStudent } from '../../stores/squadTimeline'
+import { assignStudent, removeStudent } from '../../stores/squadTimeline'
 import {
   removeBossPhaseTransition,
   upsertBossPhaseTransition,
@@ -26,6 +26,7 @@ import {
 import { usePlanHistoryStore, withHistorySuspended } from '../../stores/usePlanHistoryStore'
 import { usePlansStore } from '../../stores/usePlansStore'
 import {
+  canStudentAutoAttackEnemy,
   resolveAutoTarget,
   resolvePhaseDefaultAutoTarget,
   validateAutoTargetSwitchPoint,
@@ -187,6 +188,30 @@ describe('team-wide auto-target (AA & free auto-NS) starting target & switch poi
         editingOriginalFrame: 1200,
       }),
     ).toBeNull()
+    // Same frame for DIFFERENT students is allowed; same frame for SAME student is rejected
+    expect(
+      validateAutoTargetSwitchPoint({
+        ...base,
+        existingSwitches: [{ frame: 1200, targetId: 'hovercraft_guidance', studentId: 10000 }],
+        frame: 1200,
+        targetId: 'hovercraft_ship',
+        studentId: 10084,
+      }),
+    ).toBeNull()
+    expect(
+      validateAutoTargetSwitchPoint({
+        ...base,
+        existingSwitches: [{ frame: 1200, targetId: 'hovercraft_guidance', studentId: 10000 }],
+        frame: 1200,
+        targetId: 'hovercraft_ship',
+        studentId: 10000,
+      }),
+    ).toEqual({
+      code: 'duplicate_frame',
+      frame: 1200,
+      studentId: 10000,
+    })
+
     // Single-target phase (Hovercraft P1 @ F300, KAITEN P2 @ F1200) is rejected
     expect(validateAutoTargetSwitchPoint({ ...base, frame: 300, targetId: 'hovercraft_wakamo' })).toEqual({
       code: 'single_target_phase',
@@ -470,6 +495,175 @@ describe('team-wide auto-target (AA & free auto-NS) starting target & switch poi
     expect(exHits.length).toBeGreaterThan(0)
     expect(exHits.every((e) => e.targetCatalogId === 'hovercraft_ship')).toBe(true)
   })
+
+  it('isolates per-student targets & same-frame switches across AA, automatic NS, real automatic offensive SS, and auto-attacking SPECIAL', () => {
+    const aru = structuredClone(studentsDb['10000']) // STRIKER: AA + periodic auto NS
+    const ssAttacker = structuredClone(studentsDb['10084']) // STRIKER: AA + real automatic offensive SS (rule: 'attack')
+    const karin = structuredClone(studentsDb['20001']) // SPECIAL: auto-attacking offensive NS
+    const himari = structuredClone(studentsDb['20020']) // SPECIAL: NS deals Damage + Enemy debuff
+    const serina = structuredClone(studentsDb['26003']) // SPECIAL: pure ally healer (non-attacking)
+
+    expect(canStudentAutoAttackEnemy(aru)).toBe(true)
+    expect(canStudentAutoAttackEnemy(ssAttacker)).toBe(true)
+    expect(canStudentAutoAttackEnemy(karin)).toBe(true)
+    expect(canStudentAutoAttackEnemy(himari)).toBe(true)
+    expect(canStudentAutoAttackEnemy(serina)).toBe(false)
+
+    const squad = [aru, ssAttacker, karin, serina]
+    const students = new Map<number, Student>(squad.map((s) => [s.Id, s]))
+    const lanes = baselineLanes(squad)
+    const slots = baselineSlots(lanes)
+    slots[0] = { ...slots[0], starLevel: 5, uniqueWeaponLevel: 3, gearLevel: 2 }
+    slots[1] = { ...slots[1], starLevel: 5, uniqueWeaponLevel: 3, gearLevel: 1 }
+    slots[2] = { ...slots[2], starLevel: 5, uniqueWeaponLevel: 3, gearLevel: 2 }
+
+    const damage = defaultDamageConfig()
+    damage.enabled = true
+    damage.syncBoss = true
+
+    const nsScheduling = {
+      enabled: true,
+      ruleVersion: 2,
+      nsModes: ['automatic' as const, 'manual' as const, 'automatic' as const, 'manual' as const],
+    }
+
+    const res = runSimulation({
+      lanes,
+      students,
+      slotLevels: slots,
+      bossId: 5, // KAITEN
+      difficulty: 5, // Insane
+      armorType: 'LightArmor',
+      terrain: 1,
+      maxFrame: 3000,
+      damage,
+      nsScheduling,
+      multiTarget: {
+        startingPhaseIndex: 0,
+        phaseTransitions: [{ toPhaseIndex: 1, completeFrame: 1500 }],
+        phaseDefaultFocus: {},
+        studentPhaseDefaultFocus: {
+          [aru.Id]: { 0: 'kaiten_black' },
+          [ssAttacker.Id]: { 0: 'kaiten_green' },
+          [karin.Id]: { 0: 'kaiten_yellow' },
+        },
+        autoTargetSwitches: [
+          // Same frame (F300), two different students switch to different targets independently
+          { frame: 300, targetId: 'kaiten_pink', studentId: aru.Id },
+          { frame: 300, targetId: 'kaiten_red', studentId: ssAttacker.Id },
+          // Karin (SPECIAL) switches independently at F600 without affecting Strikers
+          { frame: 600, targetId: 'kaiten_black', studentId: karin.Id },
+        ],
+        perCastOverrides: [],
+      },
+    })
+
+    expect(res.errors).toEqual([])
+    const aa = res.normalAttackLedger ?? []
+
+    // 1. Aru AA: kaiten_black (<300) -> kaiten_pink ([300, 1500)) -> kaiten_mk0 (>=1500)
+    const aruAa = aa.filter((e) => e.issuerId === aru.Id)
+    expect(aruAa.filter((e) => e.frame < 300).length).toBeGreaterThan(0)
+    expect(aruAa.filter((e) => e.frame < 300).every((e) => e.targetCatalogId === 'kaiten_black')).toBe(true)
+    expect(aruAa.filter((e) => e.frame >= 300 && e.frame < 1500).length).toBeGreaterThan(0)
+    expect(aruAa.filter((e) => e.frame >= 300 && e.frame < 1500).every((e) => e.targetCatalogId === 'kaiten_pink')).toBe(true)
+    expect(aruAa.filter((e) => e.frame >= 1500).every((e) => e.targetCatalogId === 'kaiten_mk0')).toBe(true)
+
+    // 2. 10084 AA: kaiten_green (<300) -> kaiten_red ([300, 1500)) -> kaiten_mk0 (>=1500)
+    const ssAa = aa.filter((e) => e.issuerId === ssAttacker.Id)
+    expect(ssAa.filter((e) => e.frame < 300).length).toBeGreaterThan(0)
+    expect(ssAa.filter((e) => e.frame < 300).every((e) => e.targetCatalogId === 'kaiten_green')).toBe(true)
+    expect(ssAa.filter((e) => e.frame >= 300 && e.frame < 1500).length).toBeGreaterThan(0)
+    expect(ssAa.filter((e) => e.frame >= 300 && e.frame < 1500).every((e) => e.targetCatalogId === 'kaiten_red')).toBe(true)
+    expect(ssAa.filter((e) => e.frame >= 1500).every((e) => e.targetCatalogId === 'kaiten_mk0')).toBe(true)
+
+    // 3. 10084 REAL automatic offensive SS (skillRef.kind === 'extra_passive') follows 10084's own target & never stalls pending
+    const ssHits = res.effectLedger.filter(
+      (e) => e.issuerId === ssAttacker.Id && e.skillRef.kind === 'extra_passive' && e.effectType === 'Damage',
+    )
+    expect(ssHits.length).toBeGreaterThan(5)
+    expect(ssHits.every((e) => e.damage?.status === 'estimated' && !e.damageIncompleteReason)).toBe(true)
+    const ssBefore300 = ssHits.filter((e) => e.frame < 300)
+    const ssBetween300And1500 = ssHits.filter((e) => e.frame >= 300 && e.frame < 1500)
+    const ssAfter1500 = ssHits.filter((e) => e.frame >= 1500)
+    expect(ssBefore300.length).toBeGreaterThan(0)
+    expect(ssBetween300And1500.length).toBeGreaterThan(0)
+    expect(ssAfter1500.length).toBeGreaterThan(0)
+    expect(ssBefore300.every((e) => e.targetCatalogId === 'kaiten_green')).toBe(true)
+    expect(ssBetween300And1500.every((e) => e.targetCatalogId === 'kaiten_red')).toBe(true)
+    expect(ssAfter1500.every((e) => e.targetCatalogId === 'kaiten_mk0')).toBe(true)
+
+    // 4. Aru automatic NS follows Aru's personal target (kaiten_pink in [300, 1500), kaiten_mk0 >= 1500)
+    const aruNs = res.effectLedger.filter(
+      (e) => e.issuerId === aru.Id && (e.skillRef.kind === 'public' || e.skillRef.kind === 'gear_public') && e.effectType === 'Damage',
+    )
+    const aruNsP1 = aruNs.filter((e) => e.lockedPhaseIndex === 0)
+    const aruNsP2 = aruNs.filter((e) => e.lockedPhaseIndex === 1)
+    expect(aruNsP1.length).toBeGreaterThan(0)
+    expect(aruNsP2.length).toBeGreaterThan(0)
+    expect(aruNs.every((e) => e.damage?.status === 'estimated' && !e.damageIncompleteReason)).toBe(true)
+    expect(aruNsP1.every((e) => e.targetCatalogId === 'kaiten_pink')).toBe(true)
+    expect(aruNsP2.every((e) => e.targetCatalogId === 'kaiten_mk0')).toBe(true)
+
+    // 5. Karin (SPECIAL) automatic NS follows Karin's own target independently (kaiten_black in [600, 1500), kaiten_mk0 >= 1500)
+    const karinNs = res.effectLedger.filter(
+      (e) => e.issuerId === karin.Id && (e.skillRef.kind === 'public' || e.skillRef.kind === 'gear_public') && e.effectType === 'Damage',
+    )
+    const karinNsP1 = karinNs.filter((e) => e.lockedPhaseIndex === 0)
+    const karinNsP2 = karinNs.filter((e) => e.lockedPhaseIndex === 1)
+    expect(karinNsP1.length).toBeGreaterThan(0)
+    expect(karinNsP2.length).toBeGreaterThan(0)
+    expect(karinNs.every((e) => e.damage?.status === 'estimated' && !e.damageIncompleteReason)).toBe(true)
+    expect(karinNsP1.every((e) => e.targetCatalogId === 'kaiten_black')).toBe(true)
+    expect(karinNsP2.every((e) => e.targetCatalogId === 'kaiten_mk0')).toBe(true)
+  })
+
+  it('preserves legacy team-wide focus/switches for uncustomized students while allowing personal overrides', () => {
+    const legacyCfg = {
+      bossId: 5,
+      difficulty: 5 as const,
+      startingPhaseIndex: 0,
+      phaseTransitions: [],
+      action: 'AA' as const,
+      interaction: 'attack' as const,
+      condition: 'free' as const,
+      phaseDefaultFocus: { 0: 'kaiten_yellow' },
+      studentPhaseDefaultFocus: { 10000: { 0: 'kaiten_black' } },
+      autoTargetSwitches: [
+        { frame: 300, targetId: 'kaiten_pink' }, // legacy team-wide switch
+        { frame: 450, targetId: 'kaiten_green', studentId: 10000 }, // personal switch for 10000
+      ],
+    }
+
+    // Student 10000 has personal focus (overrides legacy team focus & legacy team switch) + own switch at F450
+    expect(resolveAutoTarget({ ...legacyCfg, studentId: 10000, frame: 100 })).toMatchObject({
+      status: 'resolved',
+      targetId: 'kaiten_black',
+      source: 'phase_focus',
+    })
+    expect(resolveAutoTarget({ ...legacyCfg, studentId: 10000, frame: 350 })).toMatchObject({
+      status: 'resolved',
+      targetId: 'kaiten_black',
+      source: 'phase_focus',
+    })
+    expect(resolveAutoTarget({ ...legacyCfg, studentId: 10000, frame: 450 })).toMatchObject({
+      status: 'resolved',
+      targetId: 'kaiten_green',
+      source: 'auto_target_switch',
+    })
+
+    // Student 10084 has no personal setting -> inherits legacy team focus (<300) and legacy team switch (>=300)
+    expect(resolveAutoTarget({ ...legacyCfg, studentId: 10084, frame: 100 })).toMatchObject({
+      status: 'resolved',
+      targetId: 'kaiten_yellow',
+      source: 'phase_focus',
+    })
+    expect(resolveAutoTarget({ ...legacyCfg, studentId: 10084, frame: 350 })).toMatchObject({
+      status: 'resolved',
+      targetId: 'kaiten_pink',
+      source: 'auto_target_switch',
+    })
+  })
 })
 
 describe('team auto-target switches across v8 share codes, legacy overrides, undo/redo, refresh, and plan switching', () => {
@@ -601,11 +795,25 @@ describe('team auto-target switches across v8 share codes, legacy overrides, und
     // Difficulty pruning: Chesed INS (diff=5) has chesed_sweeper; switching to EX (diff=4) prunes sweeper switch & focus
     useBossStore.getState().selectBoss(2)
     useBossStore.getState().selectDifficulty(5)
-    useMultiTargetStore.getState().setPhaseDefaultFocus(0, 'chesed_sweeper')
-    useMultiTargetStore.getState().upsertAutoTargetSwitch({ frame: 300, targetId: 'chesed_sweeper' })
+    useMultiTargetStore.getState().setStudentPhaseDefaultFocus(aru.Id, 0, 'chesed_sweeper')
+    useMultiTargetStore.getState().upsertAutoTargetSwitch({ frame: 300, targetId: 'chesed_sweeper', studentId: aru.Id })
     useBossStore.getState().selectDifficulty(4)
-    expect(useMultiTargetStore.getState().config.phaseDefaultFocus).toEqual({})
+    expect(useMultiTargetStore.getState().config.studentPhaseDefaultFocus).toEqual({})
     expect(useMultiTargetStore.getState().config.autoTargetSwitches).toEqual([])
+
+    // Removing a student from squad cleans up their personal focus & switches, and Undo restores them atomically
+    useBossStore.getState().selectBoss(5)
+    useBossStore.getState().selectDifficulty(5)
+    useMultiTargetStore.getState().setStudentPhaseDefaultFocus(aru.Id, 0, 'kaiten_black')
+    useMultiTargetStore.getState().upsertAutoTargetSwitch({ frame: 300, targetId: 'kaiten_pink', studentId: aru.Id })
+    removeStudent(0)
+    expect(useMultiTargetStore.getState().config.studentPhaseDefaultFocus).toEqual({})
+    expect(useMultiTargetStore.getState().config.autoTargetSwitches).toEqual([])
+    expect(usePlanHistoryStore.getState().undo(students)).toBe(true)
+    expect(useMultiTargetStore.getState().config.studentPhaseDefaultFocus).toEqual({ [aru.Id]: { 0: 'kaiten_black' } })
+    expect(useMultiTargetStore.getState().config.autoTargetSwitches).toEqual([
+      { frame: 300, targetId: 'kaiten_pink', studentId: aru.Id },
+    ])
   })
 
   it('remains backward compatible with legacy v8 share codes containing perCastOverrides without sw, and clears overrides in one click', () => {
@@ -677,8 +885,9 @@ describe('team auto-target switches across v8 share codes, legacy overrides, und
     useMultiTargetStore.getState().clearPerCastOverrides()
     expect(useMultiTargetStore.getState().config.perCastOverrides).toEqual([])
 
-    // Re-exporting with switches produces clean v8 with zero perCastOverrides
-    useMultiTargetStore.getState().upsertAutoTargetSwitch({ frame: 300, targetId: 'kaiten_yellow' })
+    // Re-exporting with per-student focus & switches produces clean v8 with zero perCastOverrides
+    useMultiTargetStore.getState().setStudentPhaseDefaultFocus(aru.Id, 0, 'kaiten_green')
+    useMultiTargetStore.getState().upsertAutoTargetSwitch({ frame: 300, targetId: 'kaiten_yellow', studentId: aru.Id })
     const exported = exportPlanSnapshot({
       lanes,
       slots,
@@ -692,6 +901,9 @@ describe('team auto-target switches across v8 share codes, legacy overrides, und
     const rePrepared = preparePlanImport(reDecoded!, students, bossesDb)
     if ('error' in rePrepared) throw new Error(rePrepared.error)
     expect(rePrepared.plan.multiTarget.perCastOverrides).toEqual([])
-    expect(rePrepared.plan.multiTarget.autoTargetSwitches).toEqual([{ frame: 300, targetId: 'kaiten_yellow' }])
+    expect(rePrepared.plan.multiTarget.studentPhaseDefaultFocus).toEqual({ [aru.Id]: { 0: 'kaiten_green' } })
+    expect(rePrepared.plan.multiTarget.autoTargetSwitches).toEqual([
+      { frame: 300, targetId: 'kaiten_yellow', studentId: aru.Id },
+    ])
   })
 })

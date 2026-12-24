@@ -72,6 +72,7 @@ function hasAnyMultiTargetData(lanes: StudentLane[], multiTarget?: MultiTargetSh
       multiTarget.startingPhaseIndex > 0 ||
       multiTarget.phaseTransitions.length > 0 ||
       Object.keys(multiTarget.phaseDefaultFocus).length > 0 ||
+      Object.values(multiTarget.studentPhaseDefaultFocus ?? {}).some((m) => Object.keys(m).length > 0) ||
       (multiTarget.autoTargetSwitches?.length ?? 0) > 0 ||
       multiTarget.perCastOverrides.length > 0 ||
       (multiTarget.crabConfig && Object.keys(multiTarget.crabConfig).length > 0)

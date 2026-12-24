@@ -1,19 +1,24 @@
 /**
- * Generic Phase Transition & Team Auto-Target Switching Panel.
+ * Generic Phase Transition & Per-Student Auto-Target Panel.
  *
  * Rendered inside BossPanel for any boss in the 15-boss catalog:
  * - Starting phase selector & strictly monotonic one-way phase transitions (for multi-phase bosses)
- * - Per-phase team-wide starting target for AA / free auto-NS:
- *   - 1 legal target -> auto-locked with display name, no selector needed
- *   - >1 legal targets -> team-wide selector (allows pre-configuring P2) showing which target is auto-locked
- * - Time-endpoint target switch points (m:ss / seconds / exact 30fps frame), taking effect on release frame
- *   until the next switch point or reset on phase transition
- * - Legacy v8 perCastOverrides compatibility: compact one-click clear without per-cast lists/dropdowns
- * - Oil Crab (Boss 14) reuses its own OilCrabPanel part rules without duplicating auto-target settings
+ * - Per-student per-phase primary attack target for AA / auto-NS / automatic offensive SS:
+ *   - 1 legal target -> auto-locked with display name, no per-student dropdown needed
+ *   - >1 legal targets -> lists each assigned auto-attacking student (all STRIKER + auto-attacking SPECIAL)
+ *     with independent phase-start target selector (allows pre-configuring P2)
+ * - Per-student time-endpoint target switch points (m:ss / seconds / exact 30fps frame):
+ *   - Different students may switch on the same frame; same student on the same frame is rejected
+ *   - Phase start frame (F0 / transition completeFrame) and single-target phases are rejected
+ *   - Resets to each student's starting target on phase transition
+ * - Backward compatible with legacy v8 team-wide focus/switches and perCastOverrides (one-click clear)
+ * - Oil Crab (Boss 14) reuses its own OilCrabPanel per-student part rules without duplicating settings
  */
 
 import { useMemo, useState } from 'react'
+import type { Student } from '../../types/student'
 import {
+  canStudentAutoAttackEnemy,
   findTargetInPhase,
   getBossDifficultyCatalog,
   listTeamAutoTargetCandidates,
@@ -24,6 +29,7 @@ import {
   type AutoTargetSwitchPoint,
 } from '../../domain/multiTarget'
 import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
+import { useSquadStore } from '../../stores/useSquadStore'
 import { OIL_CRAB_BOSS_ID, useOilCrabStore } from '../../stores/useOilCrabStore'
 import {
   getEffectivePhaseTransitions,
@@ -56,10 +62,27 @@ export function PhaseTargetPanel({
 }: PhaseTargetPanelProps) {
   const config = useMultiTargetStore((s) => s.config)
   const importNotices = useMultiTargetStore((s) => s.importNotices)
-  const setPhaseDefaultFocus = useMultiTargetStore((s) => s.setPhaseDefaultFocus)
+  const setStudentPhaseDefaultFocus = useMultiTargetStore((s) => s.setStudentPhaseDefaultFocus)
   const upsertAutoTargetSwitch = useMultiTargetStore((s) => s.upsertAutoTargetSwitch)
   const removeAutoTargetSwitch = useMultiTargetStore((s) => s.removeAutoTargetSwitch)
+  const clearLegacyTeamFocus = useMultiTargetStore((s) => s.clearLegacyTeamFocus)
   const clearPerCastOverrides = useMultiTargetStore((s) => s.clearPerCastOverrides)
+
+  const squadSlots = useSquadStore((s) => s.config.slots)
+  const eligibleStudents = useMemo(
+    () =>
+      squadSlots
+        .map((slot) => slot.student)
+        .filter((st): st is Student => st != null && canStudentAutoAttackEnemy(st)),
+    [squadSlots],
+  )
+  const studentNameMap = useMemo(() => {
+    const map = new Map<number, string>()
+    for (const slot of squadSlots) {
+      if (slot.student) map.set(slot.student.Id, slot.student.Name)
+    }
+    return map
+  }, [squadSlots])
 
   const oilCrabRevision = useOilCrabStore((s) => s.revision)
   const oilCrabByDifficulty = useOilCrabStore((s) => s.byDifficulty)
@@ -83,12 +106,13 @@ export function PhaseTargetPanel({
   const [newFrame, setNewFrame] = useState('900')
   const [transitionError, setTransitionError] = useState<string | null>(null)
 
-  // Auto-target switch point add/edit form
+  // Per-student auto-target switch point add/edit form
+  const [switchStudentId, setSwitchStudentId] = useState<string>('')
   const [switchTimeText, setSwitchTimeText] = useState('')
   const [switchFrameText, setSwitchFrameText] = useState('')
   const [switchLastEdited, setSwitchLastEdited] = useState<'time' | 'frame'>('time')
   const [switchTargetId, setSwitchTargetId] = useState('')
-  const [editingSwitchFrame, setEditingSwitchFrame] = useState<number | null>(null)
+  const [editingSwitchKey, setEditingSwitchKey] = useState<{ frame: number; studentId?: number } | null>(null)
   const [switchError, setSwitchError] = useState<string | null>(null)
 
   const catalog = useMemo(
@@ -159,7 +183,15 @@ export function PhaseTargetPanel({
     setTransitionError(null)
   }
 
-  // Draft frame & legal targets for switch point form
+  // Draft student, frame, and legal targets for switch point form
+  const effectiveSwitchStudentId = (() => {
+    const parsed = Number(switchStudentId)
+    if (Number.isSafeInteger(parsed) && eligibleStudents.some((st) => st.Id === parsed)) {
+      return parsed
+    }
+    return eligibleStudents[0]?.Id ?? null
+  })()
+
   const parsedDraftFrame =
     switchLastEdited === 'frame'
       ? parseExactFrameText(switchFrameText)
@@ -198,11 +230,16 @@ export function PhaseTargetPanel({
     setSwitchFrameText('')
     setSwitchLastEdited('time')
     setSwitchTargetId('')
-    setEditingSwitchFrame(null)
+    setEditingSwitchKey(null)
     setSwitchError(null)
   }
 
   const handleSubmitSwitch = () => {
+    if (effectiveSwitchStudentId == null) {
+      setSwitchError('请先在编队中添加可自动攻击的学生')
+      return
+    }
+
     const frame =
       switchLastEdited === 'frame'
         ? parseExactFrameText(switchFrameText)
@@ -217,6 +254,7 @@ export function PhaseTargetPanel({
     }
 
     const targetId = effectiveSwitchTargetId
+    const studentName = studentNameMap.get(effectiveSwitchStudentId) ?? `#${effectiveSwitchStudentId}`
 
     const err = validateAutoTargetSwitchPoint({
       bossId,
@@ -227,7 +265,8 @@ export function PhaseTargetPanel({
       existingSwitches: config.autoTargetSwitches,
       frame,
       targetId,
-      editingOriginalFrame: editingSwitchFrame,
+      studentId: effectiveSwitchStudentId,
+      editingOriginalKey: editingSwitchKey,
     })
 
     if (err) {
@@ -235,33 +274,43 @@ export function PhaseTargetPanel({
         setSwitchError(`切换时间需在 0:00 — ${formatFramesToTime(err.totalFrames)}（0 — ${err.totalFrames}F）范围内`)
       } else if (err.code === 'phase_start_frame') {
         const phaseCode = catalog.phases.find((p) => p.phaseIndex === err.phaseIndex)?.code ?? `P${err.phaseIndex + 1}`
-        setSwitchError(`F${err.frame}（${formatFramesToTime(err.frame)}）与 ${phaseCode} 阶段起点同帧，请直接修改上方「${phaseCode} 起点目标」`)
+        setSwitchError(`F${err.frame}（${formatFramesToTime(err.frame)}）与 ${phaseCode} 阶段起点同帧，请直接修改上方 ${studentName} 的「${phaseCode} 起点目标」`)
       } else if (err.code === 'single_target_phase') {
         const phaseCode = catalog.phases.find((p) => p.phaseIndex === err.phaseIndex)?.code ?? `P${err.phaseIndex + 1}`
         setSwitchError(`${phaseCode} 仅 1 个合法目标（已自动锁定：${err.lockedTargetName}），无需新增切换端点`)
       } else if (err.code === 'duplicate_frame') {
-        setSwitchError(`F${err.frame}（${formatFramesToTime(err.frame)}）已存在切换端点，不能重复`)
+        setSwitchError(`${studentName} 在 F${err.frame}（${formatFramesToTime(err.frame)}）已存在切换端点，同人同帧不能重复`)
       } else if (err.code === 'illegal_target') {
         const phaseCode = catalog.phases.find((p) => p.phaseIndex === err.phaseIndex)?.code ?? `P${err.phaseIndex + 1}`
-        setSwitchError(`所选目标在 ${phaseCode} 中不是合法的普攻/自动 NS 目标`)
+        setSwitchError(`所选目标在 ${phaseCode} 中不是合法的自动攻击目标`)
       } else {
         setSwitchError('切换时间无效')
       }
       return
     }
 
-    upsertAutoTargetSwitch({ frame, targetId }, editingSwitchFrame ?? undefined)
+    upsertAutoTargetSwitch(
+      { frame, targetId, studentId: effectiveSwitchStudentId },
+      editingSwitchKey ?? undefined,
+    )
     resetSwitchForm()
   }
 
   const handleStartEditSwitch = (sw: AutoTargetSwitchPoint) => {
-    setEditingSwitchFrame(sw.frame)
+    setEditingSwitchKey({ frame: sw.frame, studentId: sw.studentId })
+    if (sw.studentId !== undefined) {
+      setSwitchStudentId(String(sw.studentId))
+    }
     setSwitchFrameText(String(sw.frame))
     setSwitchTimeText(formatFramesToTime(sw.frame))
     setSwitchLastEdited('frame')
     setSwitchTargetId(sw.targetId)
     setSwitchError(null)
   }
+
+  const hasLegacyTeamConfig =
+    Object.keys(config.phaseDefaultFocus).length > 0 ||
+    config.autoTargetSwitches.some((sw) => sw.studentId === undefined)
 
   return (
     <div
@@ -271,7 +320,7 @@ export function PhaseTargetPanel({
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-[10px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-          阶段转场与全队普攻目标
+          阶段转场与学生自动攻击目标
         </span>
         <span className="text-[9px] font-mono" style={{ color: 'var(--text-muted)' }}>
           {catalog.phases.length} 阶段
@@ -448,25 +497,25 @@ export function PhaseTargetPanel({
         </div>
       )}
 
-      {/* 油桶蟹沿用已有合法部位规则，不产生重复的普攻焦点/切换设置 */}
+      {/* 油桶蟹沿用已有合法部位规则（已支持按学生独立指定），不产生重复设置 */}
       {isOilCrab ? (
         <div
           className="pt-1 border-t text-[10px]"
           style={{ borderColor: 'var(--border-light)', color: 'var(--text-muted)' }}
           data-testid="oil-crab-auto-target-note"
         >
-          全队普攻与自动 NS 目标沿用下方油桶蟹机制面板中的合法部位规则。
+          普攻、自动 NS 与自动 SS 目标沿用下方油桶蟹机制面板中的合法部位规则（支持按学生分别指定）。
         </div>
       ) : (
         <>
-          {/* 各阶段起点全队目标（普攻 / 自由选敌自动 NS） */}
+          {/* 各阶段按学生独立设置起点目标（普攻 / 自动 NS / 自动 SS） */}
           <div
-            className="space-y-1 pt-1 border-t"
+            className="space-y-1.5 pt-1 border-t"
             style={{ borderColor: 'var(--border-light)' }}
             data-testid="phase-start-targets"
           >
             <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
-              阶段起点目标（全队普攻 / 自由选敌自动 NS）
+              阶段起点首要目标（按学生独立 · 普攻 / 自动 NS / 自动 SS）
             </div>
             {phaseAutoTargetInfo.map(({ phase, defaultInfo }) => {
               if (!defaultInfo) {
@@ -503,36 +552,92 @@ export function PhaseTargetPanel({
                 )
               }
 
-              const currentFocus = config.phaseDefaultFocus[phase.phaseIndex] ?? ''
+              const legacyPhaseFocusId = config.phaseDefaultFocus[phase.phaseIndex]
+              const legacyFocusName = legacyPhaseFocusId
+                ? (findTargetInPhase(bossId, difficulty, phase.phaseIndex, legacyPhaseFocusId)?.name ?? legacyPhaseFocusId)
+                : null
+
               return (
-                <div key={phase.phaseIndex} className="flex items-center justify-between gap-2 text-[10px]">
-                  <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
-                    {phase.code} · {phase.name}
-                  </span>
-                  <select
-                    aria-label={`${phase.code} 起点目标`}
-                    value={currentFocus}
-                    onChange={(e) => setPhaseDefaultFocus(phase.phaseIndex, e.target.value || undefined)}
-                    className="rounded border px-1.5 py-0.5 text-[10px] max-w-[175px]"
-                    style={{
-                      background: 'var(--bg-surface)',
-                      color: 'var(--text-primary)',
-                      borderColor: 'var(--border)',
-                    }}
-                  >
-                    <option value="">自动（{defaultInfo.entry.name}）</option>
-                    {defaultInfo.legalEntries.map((entry) => (
-                      <option key={entry.id} value={entry.id}>
-                        {entry.name}
-                      </option>
-                    ))}
-                  </select>
+                <div
+                  key={phase.phaseIndex}
+                  className="rounded border p-1.5 space-y-1"
+                  style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}
+                  data-testid={`phase-multi-targets-${phase.phaseIndex}`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[10px]">
+                    <span className="font-medium truncate" style={{ color: 'var(--text-primary)' }}>
+                      {phase.code} · {phase.name}
+                    </span>
+                    <span className="text-[9px] truncate" style={{ color: 'var(--text-muted)' }}>
+                      默认：{legacyFocusName ? `旧全队 ${legacyFocusName}` : defaultInfo.entry.name}
+                    </span>
+                  </div>
+
+                  {eligibleStudents.length === 0 ? (
+                    <div className="text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
+                      请先编队学生（未选时默认：{defaultInfo.entry.name}）
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {eligibleStudents.map((student) => {
+                        const studentFocus =
+                          config.studentPhaseDefaultFocus?.[student.Id]?.[phase.phaseIndex] ?? ''
+                        return (
+                          <div
+                            key={student.Id}
+                            className="flex items-center justify-between gap-2 text-[10px]"
+                            data-testid={`phase-${phase.phaseIndex}-student-${student.Id}`}
+                          >
+                            <span className="truncate flex items-center gap-1" style={{ color: 'var(--text-secondary)' }}>
+                              <span className="truncate">{student.Name}</span>
+                              {student.SquadType === 'Support' && (
+                                <span
+                                  className="text-[8.5px] font-mono px-1 rounded shrink-0"
+                                  style={{ background: 'var(--bg-control)', color: 'var(--text-muted)' }}
+                                >
+                                  SP
+                                </span>
+                              )}
+                            </span>
+                            <select
+                              aria-label={`${phase.code} ${student.Name} 起点目标`}
+                              value={studentFocus}
+                              onChange={(e) =>
+                                setStudentPhaseDefaultFocus(
+                                  student.Id,
+                                  phase.phaseIndex,
+                                  e.target.value || undefined,
+                                )
+                              }
+                              className="rounded border px-1.5 py-0.5 text-[10px] max-w-[165px]"
+                              style={{
+                                background: 'var(--bg-surface-alt)',
+                                color: 'var(--text-primary)',
+                                borderColor: 'var(--border)',
+                              }}
+                            >
+                              <option value="">
+                                {legacyFocusName
+                                  ? `沿用旧全队（${legacyFocusName}）`
+                                  : `自动（${defaultInfo.entry.name}）`}
+                              </option>
+                              {defaultInfo.legalEntries.map((entry) => (
+                                <option key={entry.id} value={entry.id}>
+                                  {entry.name}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )}
                 </div>
               )
             })}
           </div>
 
-          {/* 时间端点目标切换（仅在存在多合法目标阶段或已有端点时展示） */}
+          {/* 按学生独立的时间端点目标切换（仅在存在多合法目标阶段或已有端点时展示） */}
           {(hasAnyMultiTargetPhase || config.autoTargetSwitches.length > 0) && (
             <div
               className="space-y-1.5 pt-1.5 border-t"
@@ -541,7 +646,7 @@ export function PhaseTargetPanel({
             >
               <div className="flex items-center justify-between gap-2 text-[9.5px]">
                 <span style={{ color: 'var(--text-muted)' }}>
-                  时间端点目标切换（当帧生效，转场重置）
+                  时间端点目标切换（按学生独立 · 当帧生效，转场重置）
                 </span>
                 <span className="font-mono text-[9px]" style={{ color: 'var(--text-muted)' }}>
                   {config.autoTargetSwitches.length} 个端点
@@ -553,6 +658,38 @@ export function PhaseTargetPanel({
                 className="rounded border p-1.5 space-y-1.5"
                 style={{ background: 'var(--bg-surface)', borderColor: 'var(--border)' }}
               >
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[9.5px] shrink-0" style={{ color: 'var(--text-muted)' }}>
+                    学生
+                  </span>
+                  <select
+                    aria-label="切换端点学生"
+                    value={effectiveSwitchStudentId != null ? String(effectiveSwitchStudentId) : ''}
+                    onChange={(e) => {
+                      setSwitchStudentId(e.target.value)
+                      setSwitchError(null)
+                    }}
+                    disabled={eligibleStudents.length === 0}
+                    className="flex-1 min-w-0 rounded border px-1.5 py-0.5 text-[10px]"
+                    style={{
+                      background: 'var(--bg-surface-alt)',
+                      color: 'var(--text-primary)',
+                      borderColor: 'var(--border)',
+                    }}
+                  >
+                    {eligibleStudents.length === 0 ? (
+                      <option value="">请先编队学生</option>
+                    ) : (
+                      eligibleStudents.map((st) => (
+                        <option key={st.Id} value={String(st.Id)}>
+                          {st.Name}
+                          {st.SquadType === 'Support' ? ' (SP)' : ''}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
                 <div className="grid grid-cols-2 gap-1.5">
                   <label className="flex flex-col gap-0.5 text-[9.5px]" style={{ color: 'var(--text-muted)' }}>
                     <span>时间（分:秒 / 秒）</span>
@@ -633,7 +770,7 @@ export function PhaseTargetPanel({
                       ))}
                     </select>
                   )}
-                  {editingSwitchFrame !== null && (
+                  {editingSwitchKey !== null && (
                     <button
                       type="button"
                       onClick={resetSwitchForm}
@@ -650,7 +787,7 @@ export function PhaseTargetPanel({
                   <button
                     type="button"
                     onClick={handleSubmitSwitch}
-                    disabled={previewCandidates.length <= 1}
+                    disabled={previewCandidates.length <= 1 || effectiveSwitchStudentId == null}
                     className="rounded border px-2 py-0.5 text-[10px] font-medium shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
                     style={{
                       background: 'var(--accent-soft)',
@@ -658,7 +795,7 @@ export function PhaseTargetPanel({
                       color: 'var(--accent)',
                     }}
                   >
-                    {editingSwitchFrame !== null ? '保存端点' : '+ 添加端点'}
+                    {editingSwitchKey !== null ? '保存端点' : '+ 添加端点'}
                   </button>
                 </div>
 
@@ -673,7 +810,7 @@ export function PhaseTargetPanel({
                 )}
               </div>
 
-              {/* 仅展示用户添加的切换端点 */}
+              {/* 仅展示用户添加的切换端点（标明学生名字） */}
               {config.autoTargetSwitches.length > 0 && (
                 <div className="space-y-1">
                   {config.autoTargetSwitches.map((sw) => {
@@ -685,16 +822,29 @@ export function PhaseTargetPanel({
                     const phaseCode = catalog.phases.find((p) => p.phaseIndex === phaseIdx)?.code ?? `P${phaseIdx + 1}`
                     const targetName =
                       findTargetInPhase(bossId, difficulty, phaseIdx, sw.targetId)?.name ?? sw.targetId
-                    const isEditing = editingSwitchFrame === sw.frame
+                    const ownerLabel =
+                      sw.studentId !== undefined
+                        ? (studentNameMap.get(sw.studentId) ?? `#${sw.studentId}`)
+                        : '旧全队'
+                    const isEditing =
+                      editingSwitchKey !== null &&
+                      editingSwitchKey.frame === sw.frame &&
+                      editingSwitchKey.studentId === sw.studentId
                     return (
                       <div
-                        key={sw.frame}
+                        key={`${sw.studentId ?? 'team'}:${sw.frame}`}
                         className="flex items-center justify-between gap-1.5 rounded px-1.5 py-1 text-[10px]"
                         style={{
                           background: isEditing ? 'var(--accent-soft)' : 'var(--bg-control)',
                         }}
                       >
                         <span className="truncate" style={{ color: 'var(--text-primary)' }}>
+                          <span
+                            className="px-1 py-px rounded mr-1 text-[9.5px] font-medium"
+                            style={{ background: 'var(--bg-surface)', color: 'var(--text-secondary)' }}
+                          >
+                            {ownerLabel}
+                          </span>
                           <span className="font-mono font-semibold" style={{ color: 'var(--accent)' }}>
                             {formatFramesToTime(sw.frame)}
                           </span>{' '}
@@ -704,20 +854,22 @@ export function PhaseTargetPanel({
                           → <strong>{targetName}</strong>
                         </span>
                         <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleStartEditSwitch(sw)}
-                            className="px-1 text-[10px]"
-                            style={{ color: 'var(--accent)' }}
-                            title="编辑此端点"
-                          >
-                            编辑
-                          </button>
+                          {sw.studentId !== undefined && (
+                            <button
+                              type="button"
+                              onClick={() => handleStartEditSwitch(sw)}
+                              className="px-1 text-[10px]"
+                              style={{ color: 'var(--accent)' }}
+                              title="编辑此端点"
+                            >
+                              编辑
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
-                              if (editingSwitchFrame === sw.frame) resetSwitchForm()
-                              removeAutoTargetSwitch(sw.frame)
+                              if (isEditing) resetSwitchForm()
+                              removeAutoTargetSwitch(sw.frame, sw.studentId)
                             }}
                             className="text-red-400 px-1"
                             title="删除此端点"
@@ -730,6 +882,31 @@ export function PhaseTargetPanel({
                   })}
                 </div>
               )}
+            </div>
+          )}
+
+          {/* 兼容旧版全队配置：个人设置优先覆盖，提供一键清除 */}
+          {hasLegacyTeamConfig && (
+            <div
+              className="flex items-center justify-between gap-2 pt-1.5 border-t text-[10px]"
+              style={{ borderColor: 'var(--border-light)' }}
+              data-testid="legacy-team-focus-banner"
+            >
+              <span style={{ color: 'var(--text-muted)' }}>
+                含旧版全队默认配置（个人设置优先）
+              </span>
+              <button
+                type="button"
+                onClick={clearLegacyTeamFocus}
+                className="rounded border px-1.5 py-0.5 text-[10px] shrink-0"
+                style={{
+                  background: 'var(--bg-control)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--danger)',
+                }}
+              >
+                清除旧全队默认
+              </button>
             </div>
           )}
         </>
@@ -748,7 +925,7 @@ export function PhaseTargetPanel({
           <button
             type="button"
             onClick={clearPerCastOverrides}
-            className="rounded border px-1.5 py-0.5 text-[10px]"
+            className="rounded border px-1.5 py-0.5 text-[10px] shrink-0"
             style={{
               background: 'var(--bg-control)',
               borderColor: 'var(--border)',

@@ -14,6 +14,7 @@ import type {
   PerCastTargetOverride,
   PhaseTransitionEvent,
   SkillInteractionKind,
+  StudentPhaseDefaultFocusMap,
   TargetGroupEntry,
 } from '../../domain/multiTarget'
 export type { NsSchedulingConfig } from '../../domain/rules/nsSchedulingRules'
@@ -77,6 +78,7 @@ export interface BattleEnv {
     startingPhaseIndex: number
     phaseTransitions: readonly PhaseTransitionEvent[]
     phaseDefaultFocus: Readonly<Record<number, string>>
+    studentPhaseDefaultFocus?: StudentPhaseDefaultFocusMap
     autoTargetSwitches?: readonly AutoTargetSwitchPoint[]
     perCastOverrides: readonly PerCastTargetOverride[]
   }

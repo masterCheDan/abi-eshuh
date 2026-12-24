@@ -26,6 +26,7 @@ import { preparePlanImport } from '../../utils/planTransfer'
 import { HarunaNySplashPicker } from '../../components/boss-panel/HarunaNySplashPicker'
 import { PhaseTargetPanel } from '../../components/boss-panel/PhaseTargetPanel'
 import { useMultiTargetStore } from '../../stores/useMultiTargetStore'
+import { useSquadStore } from '../../stores/useSquadStore'
 import { defaultNsScheduling } from '../../stores/useNsSchedulingStore'
 
 const TEST_BOSSES = bossesJson as unknown as Record<string, BossData>
@@ -631,20 +632,29 @@ describe('Step 6 · UI SSR & Real Engine-to-UI Pending AA/NS Override Integratio
 
     // 2. Render PhaseTargetPanel: sync Zustand's initialState snapshot for React SSR and always restore in finally
     const renderPanelSsr = (props: Parameters<typeof PhaseTargetPanel>[0]) => {
-      const initialState = useMultiTargetStore.getInitialState()
-      const savedConfig = initialState.config
-      const savedNotices = initialState.importNotices
-      initialState.config = useMultiTargetStore.getState().config
-      initialState.importNotices = useMultiTargetStore.getState().importNotices
+      const mtInitial = useMultiTargetStore.getInitialState()
+      const savedMtConfig = mtInitial.config
+      const savedMtNotices = mtInitial.importNotices
+      const sqInitial = useSquadStore.getInitialState()
+      const savedSqConfig = sqInitial.config
+      mtInitial.config = useMultiTargetStore.getState().config
+      mtInitial.importNotices = useMultiTargetStore.getState().importNotices
+      sqInitial.config = useSquadStore.getState().config
       try {
         return renderToStaticMarkup(createElement(PhaseTargetPanel, props))
       } finally {
-        initialState.config = savedConfig
-        initialState.importNotices = savedNotices
+        mtInitial.config = savedMtConfig
+        mtInitial.importNotices = savedMtNotices
+        sqInitial.config = savedSqConfig
       }
     }
 
+    const karin = structuredClone(REAL_STUDENTS['20001'])
+    const savedSquadSlots = structuredClone(useSquadStore.getState().config.slots)
     try {
+      useSquadStore.getState().setModeConfig('normal')
+      useSquadStore.getState().assignSlotConfig(0, haruna)
+      useSquadStore.getState().assignSlotConfig(4, karin)
       useMultiTargetStore.getState().reset()
       const html = renderPanelSsr({
         bossId: 5,
@@ -654,11 +664,16 @@ describe('Step 6 · UI SSR & Real Engine-to-UI Pending AA/NS Override Integratio
       expect(html).not.toContain('pending-auto-target-overrides')
       expect(html).not.toContain('逐次目标指定')
       expect(html).toContain('phase-start-targets')
+      expect(html).toContain(haruna.Name)
+      expect(html).toContain(karin.Name)
       expect(html).toContain('自动（回转者-红）')
       expect(html).toContain('auto-target-switches')
+      expect(html).toContain('aria-label="切换端点学生"')
 
-      // 3. Add a switch point at F120 -> kaiten_black and verify AA/NS at F120+ switch cleanly
-      useMultiTargetStore.getState().upsertAutoTargetSwitch({ frame: 120, targetId: 'kaiten_black' })
+      // 3. Add a per-student switch point at F120 -> kaiten_black for Haruna and verify AA/NS at F120+ switch cleanly
+      useMultiTargetStore
+        .getState()
+        .upsertAutoTargetSwitch({ frame: 120, targetId: 'kaiten_black', studentId: haruna.Id })
       // Legacy perCastOverride still takes priority when present, and UI renders only a one-click clear banner
       useMultiTargetStore.getState().upsertPerCastOverride({
         castId: firstAa!.castId!,
@@ -714,6 +729,7 @@ describe('Step 6 · UI SSR & Real Engine-to-UI Pending AA/NS Override Integratio
       expect(hoverHtml).toContain('aria-label="切换端点帧"')
     } finally {
       useMultiTargetStore.getState().reset()
+      useSquadStore.getState().replaceAllSlots(savedSquadSlots)
     }
   })
 })

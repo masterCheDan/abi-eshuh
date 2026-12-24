@@ -501,6 +501,60 @@ export function validateSnapshotV8(snapshot: unknown): SnapshotValidationResult 
   const transitions = s.phaseTransitions
   const startPhase = isNonNegativeSafeInt(s.startingPhaseIndex) ? s.startingPhaseIndex : 0
 
+  if (s.studentPhaseDefaultFocus !== undefined) {
+    if (!s.studentPhaseDefaultFocus || typeof s.studentPhaseDefaultFocus !== 'object' || Array.isArray(s.studentPhaseDefaultFocus)) {
+      issues.push({
+        code: 'invalid_student_phase_default_focus',
+        severity: 'error',
+        message: 'studentPhaseDefaultFocus 必须为按学生 ID 索引的对象映射。',
+        path: 'studentPhaseDefaultFocus',
+      })
+    } else {
+      for (const [studentKey, phaseMap] of Object.entries(s.studentPhaseDefaultFocus)) {
+        const studentId = Number(studentKey)
+        if (!isPositiveSafeInt(studentId) || !phaseMap || typeof phaseMap !== 'object' || Array.isArray(phaseMap)) {
+          issues.push({
+            code: 'invalid_student_focus_entry',
+            severity: 'error',
+            message: `学生 ${studentKey} 的阶段起点目标格式非法。`,
+            path: `studentPhaseDefaultFocus.${studentKey}`,
+          })
+          continue
+        }
+        for (const [phaseKey, targetId] of Object.entries(phaseMap)) {
+          const phaseIdx = Number(phaseKey)
+          if (!isNonNegativeSafeInt(phaseIdx) || phaseIdx >= catalog.phases.length) {
+            issues.push({
+              code: 'invalid_focus_phase',
+              severity: 'error',
+              message: `学生 ${studentId} 阶段起点目标引用了非法阶段 ${phaseKey}。`,
+              path: `studentPhaseDefaultFocus.${studentKey}.${phaseKey}`,
+            })
+            continue
+          }
+          const entry = typeof targetId === 'string' ? findTargetInPhase(catalog.bossId, catalog.difficulty, phaseIdx, targetId) : null
+          if (!entry) {
+            issues.push({
+              code: 'invalid_focus_target',
+              severity: 'error',
+              message: `学生 ${studentId} 阶段 ${phaseIdx} 起点目标 ${String(targetId)} 不属于该阶段。`,
+              path: `studentPhaseDefaultFocus.${studentKey}.${phaseKey}`,
+            })
+            continue
+          }
+          if (!evaluateTargetEligibility(entry, 'AA', 'attack', { requireDirectSelectable: true }).autoSelectable) {
+            issues.push({
+              code: 'invalid_focus_target_ineligible',
+              severity: 'error',
+              message: `学生 ${studentId} 阶段 ${phaseIdx} 起点目标 ${entry.name} 不可作为自动攻击目标。`,
+              path: `studentPhaseDefaultFocus.${studentKey}.${phaseKey}`,
+            })
+          }
+        }
+      }
+    }
+  }
+
   if (s.autoTargetSwitches !== undefined) {
     if (!Array.isArray(s.autoTargetSwitches)) {
       issues.push({
@@ -510,7 +564,7 @@ export function validateSnapshotV8(snapshot: unknown): SnapshotValidationResult 
         path: 'autoTargetSwitches',
       })
     } else {
-      const seenSwitchFrames = new Set<number>()
+      const seenSwitchKeys = new Set<string>()
       for (let i = 0; i < s.autoTargetSwitches.length; i++) {
         const sw = s.autoTargetSwitches[i]
         const path = `autoTargetSwitches[${i}]`
@@ -519,26 +573,28 @@ export function validateSnapshotV8(snapshot: unknown): SnapshotValidationResult 
           typeof sw !== 'object' ||
           !isNonNegativeSafeInt(sw.frame) ||
           typeof sw.targetId !== 'string' ||
-          sw.targetId.length === 0
+          sw.targetId.length === 0 ||
+          (sw.studentId !== undefined && !isPositiveSafeInt(sw.studentId))
         ) {
           issues.push({
             code: 'corrupted_auto_target_switch',
             severity: 'error',
-            message: `第 ${i + 1} 条全队普攻目标切换端点格式非法。`,
+            message: `第 ${i + 1} 条自动攻击目标切换端点格式非法。`,
             path,
           })
           continue
         }
-        if (seenSwitchFrames.has(sw.frame)) {
+        const switchKey = `${sw.studentId ?? 'team'}:${sw.frame}`
+        if (seenSwitchKeys.has(switchKey)) {
           issues.push({
             code: 'duplicate_auto_target_switch_frame',
             severity: 'error',
-            message: `帧 ${sw.frame} 存在重复的普攻目标切换端点。`,
+            message: `${sw.studentId !== undefined ? `学生 ${sw.studentId} 在` : ''}帧 ${sw.frame} 存在重复的自动攻击目标切换端点。`,
             path: `${path}.frame`,
           })
           continue
         }
-        seenSwitchFrames.add(sw.frame)
+        seenSwitchKeys.add(switchKey)
         const phaseAtSwitch = resolvePhaseAtFrame(startPhase, transitions, sw.frame)
         const phaseStartFrame =
           phaseAtSwitch <= startPhase
@@ -896,6 +952,7 @@ export function migrateLegacySnapshotToV8(
       startingPhaseIndex,
       phaseTransitions,
       phaseDefaultFocus: {},
+      studentPhaseDefaultFocus: {},
       autoTargetSwitches: [],
       perCastOverrides: [],
       ...(legacy.crabConfig ? { crabConfig: legacy.crabConfig } : {}),
