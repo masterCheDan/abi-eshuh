@@ -10,6 +10,8 @@ import { useUiStore } from './stores/useUiStore'
 import { defaultPlanNameForLocale, usePlansStore } from './stores/usePlansStore'
 import { withHistorySuspended } from './stores/usePlanHistoryStore'
 import { PlanToolbar } from './components/workspace/PlanToolbar'
+import { GuidedSetupStage } from './components/start/GuidedSetupStage'
+import { StartPage } from './components/start/StartPage'
 import { Timeline } from './components/timeline/Timeline'
 import { EventLog } from './components/timeline/EventLog'
 import { EffectAuditPanel } from './components/timeline/EffectAuditPanel'
@@ -46,6 +48,7 @@ function AppContent() {
   const oilCrabCopy = getOilCrabI18n(locale)
   const { mode, setMode } = useThemeStore()
 
+  const appStage = useUiStore((s) => s.appStage)
   const leftOpen = useUiStore((s) => s.leftOpen)
   const leftTab = useUiStore((s) => s.leftTab)
   const toggleLeft = useUiStore((s) => s.toggleLeft)
@@ -94,115 +97,135 @@ function AppContent() {
     }
   }
 
+  if (appStage === 'start') {
+    return <StartPage />
+  }
+
+  if (appStage === 'wizard') {
+    return <GuidedSetupStage />
+  }
+
   return (
     <div className="h-screen flex flex-col text-[color:var(--text-primary)]" style={{ background: 'var(--bg-app)' }}>
-      {/* ═══ 顶部全局工作台 Header ═══ */}
-      <header className="ba-header shrink-0 px-3 py-2 flex items-center justify-between gap-3 flex-wrap">
-        {/* 左侧：左栏开关 + 品牌 + 当前战场概览胶囊 */}
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* ═══ 顶部全局工作台 Header（双行对称布局） ═══ */}
+      <header className="ba-header shrink-0 flex flex-col">
+        {/* 第一行：品牌 Logo + 战场概览 | 主题与语言切换 */}
+        <div className="px-3.5 py-2 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="shrink-0 select-none text-white [.light_&]:text-[#2b2b2b] flex items-center">
+              <span className="sr-only">Abi-Eshuh</span>
+              <svg width="118" height="43" viewBox="20 13 492 180" className="block -my-1" aria-hidden="true">
+                <use href={`${import.meta.env.BASE_URL}logos/abi-eshuh.svg#wordmark`} />
+              </svg>
+            </h1>
+
+            <button
+              type="button"
+              onClick={() => {
+                setLeftOpen(true)
+                setLeftTab('setup')
+              }}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] truncate transition-colors hover:border-[var(--accent)]"
+              style={{ background: 'var(--bg-control)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+              title={t.workspace.tab_setup}
+            >
+              <span className="font-game text-[10px]" style={{ color: 'var(--accent)' }}>
+                {squadMode === 'normal' ? t.squad.normal : t.squad.total_assault}
+              </span>
+              <span style={{ color: 'var(--border)' }}>|</span>
+              <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+                {selectedBoss ? selectedBoss.Name : t.boss.none}
+              </span>
+              <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                · {t.terrain[selectedTerrain]} ·{' '}
+                {selectedBoss?.Id === OIL_CRAB_BOSS_ID
+                  ? oilCrabCopy.dualArmorShort
+                  : (t.armor[selectedArmorType] ?? selectedArmorType)}
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {/* 主题胶囊 */}
+            <div className="ba-segmented" role="group" aria-label="Theme">
+              {([
+                ['light', t.workspace.theme_light, <IconSun key="sun" size={13} />],
+                ['dark', t.workspace.theme_dark, <IconMoon key="moon" size={13} />],
+                ['auto', t.workspace.theme_auto, <IconAutoTheme key="auto" size={13} />],
+              ] as const).map(([key, title, icon]) => (
+                <button
+                  key={key}
+                  type="button"
+                  title={title}
+                  aria-label={title}
+                  data-active={mode === key}
+                  onClick={() => setMode(key as ThemeMode)}
+                  className="ba-segmented-item h-[26px] w-[30px] p-0"
+                >
+                  {icon}
+                </button>
+              ))}
+            </div>
+
+            {/* 语言胶囊 */}
+            <div className="ba-segmented" role="group" aria-label="Language">
+              {(Object.keys(LOCALE_SHORT) as SupportedLocale[]).map((loc) => (
+                <button
+                  key={loc}
+                  type="button"
+                  data-active={locale === loc}
+                  onClick={() => setLocale(loc)}
+                  className="ba-segmented-item h-[26px] min-w-[30px] px-2 py-0 text-[10px] leading-none"
+                >
+                  {LOCALE_SHORT[loc]}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* 第二行：左右侧边栏开关对称置于两端，工作按钮居中独占一行 */}
+        <div
+          className="px-3.5 py-1.5 border-t flex items-center justify-between gap-3"
+          style={{
+            borderColor: 'var(--border-light)',
+            background: 'color-mix(in srgb, var(--bg-surface-alt) 45%, var(--bg-surface))',
+          }}
+        >
           <button
             type="button"
             onClick={toggleLeft}
             data-active={leftOpen}
             aria-label={t.workspace.toggle_left}
             title={t.workspace.toggle_left}
-            className="ba-icon-btn px-2"
+            className="ba-icon-btn px-2 shrink-0"
           >
             <IconSidebarLeft size={15} />
           </button>
 
-          <h1 className="text-xl font-game tracking-wide shrink-0 select-none">
-            <span className="text-[color:var(--text-primary)]">Abi-</span>
-            <span style={{ color: 'var(--accent)' }}>Eshuh</span>
-          </h1>
+          <div className="flex items-center gap-2 flex-wrap justify-center min-w-0">
+            <PlanToolbar />
 
-          <button
-            type="button"
-            onClick={() => {
-              setLeftOpen(true)
-              setLeftTab('setup')
-            }}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] truncate transition-colors hover:border-[var(--accent)]"
-            style={{ background: 'var(--bg-control)', borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
-            title={t.workspace.tab_setup}
-          >
-            <span className="font-game text-[10px]" style={{ color: 'var(--accent)' }}>
-              {squadMode === 'normal' ? t.squad.normal : t.squad.total_assault}
-            </span>
-            <span style={{ color: 'var(--border)' }}>|</span>
-            <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
-              {selectedBoss ? selectedBoss.Name : t.boss.none}
-            </span>
-            <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-              · {t.terrain[selectedTerrain]} ·{' '}
-              {selectedBoss?.Id === OIL_CRAB_BOSS_ID
-                ? oilCrabCopy.dualArmorShort
-                : (t.armor[selectedArmorType] ?? selectedArmorType)}
-            </span>
-          </button>
-        </div>
+            <span className="h-4 w-px mx-0.5 hidden sm:inline-block" style={{ background: 'var(--border)' }} />
 
-        {/* 右侧：多方案与撤销重做 + 方案操作 + 主题分段胶囊 + 语言胶囊 + 右栏开关 */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <PlanToolbar />
-
-          <span className="h-4 w-px mx-0.5 hidden sm:inline-block" style={{ background: 'var(--border)' }} />
-
-          <button type="button" onClick={() => setShowImport(true)} className="ba-icon-btn">
-            <IconImport size={13} />
-            <span>{t.timeline.import_title}</span>
-          </button>
-          <button type="button" onClick={() => setShowExport(true)} className="ba-icon-btn">
-            <IconExport size={13} />
-            <span>{t.timeline.export}</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleClearTimeline}
-            disabled={manualEventsCount === 0}
-            title={t.workspace.clear_timeline}
-            className="ba-icon-btn"
-          >
-            <IconTrash size={13} />
-            <span className="hidden md:inline">{t.workspace.clear_timeline}</span>
-          </button>
-
-          <span className="h-4 w-px mx-0.5 hidden sm:inline-block" style={{ background: 'var(--border)' }} />
-
-          {/* 主题胶囊 */}
-          <div className="ba-segmented" role="group" aria-label="Theme">
-            {([
-              ['light', t.workspace.theme_light, <IconSun key="sun" size={13} />],
-              ['dark', t.workspace.theme_dark, <IconMoon key="moon" size={13} />],
-              ['auto', t.workspace.theme_auto, <IconAutoTheme key="auto" size={13} />],
-            ] as const).map(([key, title, icon]) => (
-              <button
-                key={key}
-                type="button"
-                title={title}
-                aria-label={title}
-                data-active={mode === key}
-                onClick={() => setMode(key as ThemeMode)}
-                className="ba-segmented-item px-2 py-1"
-              >
-                {icon}
-              </button>
-            ))}
-          </div>
-
-          {/* 语言胶囊 */}
-          <div className="ba-segmented" role="group" aria-label="Language">
-            {(Object.keys(LOCALE_SHORT) as SupportedLocale[]).map((loc) => (
-              <button
-                key={loc}
-                type="button"
-                data-active={locale === loc}
-                onClick={() => setLocale(loc)}
-                className="ba-segmented-item px-2 py-1 text-[10px]"
-              >
-                {LOCALE_SHORT[loc]}
-              </button>
-            ))}
+            <button type="button" onClick={() => setShowImport(true)} className="ba-icon-btn">
+              <IconImport size={13} />
+              <span>{t.timeline.import_title}</span>
+            </button>
+            <button type="button" onClick={() => setShowExport(true)} className="ba-icon-btn">
+              <IconExport size={13} />
+              <span>{t.timeline.export}</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleClearTimeline}
+              disabled={manualEventsCount === 0}
+              title={t.workspace.clear_timeline}
+              className="ba-icon-btn"
+            >
+              <IconTrash size={13} />
+              <span className="hidden md:inline">{t.workspace.clear_timeline}</span>
+            </button>
           </div>
 
           <button
@@ -211,7 +234,7 @@ function AppContent() {
             data-active={rightOpen}
             aria-label={t.workspace.toggle_right}
             title={t.workspace.toggle_right}
-            className="ba-icon-btn px-2"
+            className="ba-icon-btn px-2 shrink-0"
           >
             <IconSidebarRight size={15} />
           </button>

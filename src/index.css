@@ -323,15 +323,17 @@
   box-sizing: border-box;
 }
 
-body {
-  margin: 0;
-  background: var(--bg-app);
-}
+@layer base {
+  body {
+    margin: 0;
+    background: var(--bg-app);
+  }
 
-h1,
-h2,
-p {
-  margin: 0;
+  h1,
+  h2,
+  p {
+    margin: 0;
+  }
 }
 
 /* Schedule-inspired timeline: quiet surfaces, colored events, compact controls. */
@@ -406,26 +408,28 @@ button:focus-visible, select:focus-visible { outline: 2px solid var(--accent); o
   background: var(--bg-control);
   border: 1px solid var(--border);
 }
-.ba-segmented-item {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
-}
-.ba-segmented-item:hover:not([data-active="true"]) {
-  color: var(--text-primary);
-  background: var(--bg-hover);
-}
-.ba-segmented-item[data-active="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
+@layer components {
+  .ba-segmented-item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+  .ba-segmented-item:hover:not([data-active="true"]) {
+    color: var(--text-primary);
+    background: var(--bg-hover);
+  }
+  .ba-segmented-item[data-active="true"] {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
 }
 .ba-layer-pill {
   display: inline-flex;

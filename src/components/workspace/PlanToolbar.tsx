@@ -5,8 +5,8 @@ import {
   resolveHistoryShortcut,
   usePlanHistoryStore,
 } from '../../stores/usePlanHistoryStore'
+import { requestNewPlanFromToolbar } from '../../stores/startPageFlow'
 import {
-  defaultPlanNameForLocale,
   usePlansStore,
   type PlanStorageError,
 } from '../../stores/usePlansStore'
@@ -144,7 +144,6 @@ export function PlanToolbar() {
   const plans = usePlansStore((s) => s.plans)
   const activePlanId = usePlansStore((s) => s.activePlanId)
   const storageError = usePlansStore((s) => s.storageError)
-  const createPlan = usePlansStore((s) => s.createPlan)
   const switchPlan = usePlansStore((s) => s.switchPlan)
   const renamePlan = usePlansStore((s) => s.renamePlan)
   const deletePlan = usePlansStore((s) => s.deletePlan)
@@ -212,10 +211,7 @@ export function PlanToolbar() {
     if (!studentMap) return
     setRenaming(false)
     setConfirmingDelete(false)
-    const existingNames = new Set(plans.map((p) => p.name))
-    let index = plans.length + 1
-    while (existingNames.has(defaultPlanNameForLocale(locale, index))) index++
-    createPlan(studentMap, defaultPlanNameForLocale(locale, index))
+    requestNewPlanFromToolbar()
   }
 
   const handleStartRename = () => {

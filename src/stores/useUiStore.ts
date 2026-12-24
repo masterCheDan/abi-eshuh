@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 
+export type AppStage = 'start' | 'wizard' | 'workbench'
 export type LeftSidebarTab = 'setup' | 'skills'
 export type RightSidebarTab = 'log' | 'audit'
 export interface TrackLayerVisibility {
@@ -18,9 +19,11 @@ interface PersistedUiState {
 }
 
 export interface UiStore extends PersistedUiState {
+  appStage: AppStage
   focusedStudentId: number | null
   cardsCollapsedVersion: number
   cardsCollapsedTarget: boolean
+  setAppStage: (stage: AppStage) => void
   toggleLeft: () => void
   setLeftOpen: (open: boolean) => void
   setLeftTab: (tab: LeftSidebarTab) => void
@@ -71,9 +74,11 @@ function loadUiState(): PersistedUiState {
 
 export const useUiStore = create<UiStore>((set) => ({
   ...loadUiState(),
+  appStage: 'start',
   focusedStudentId: null,
   cardsCollapsedVersion: 0,
   cardsCollapsedTarget: false,
+  setAppStage: stage => set({ appStage: stage }),
   toggleLeft: () => set(state => ({ leftOpen: !state.leftOpen })),
   setLeftOpen: open => set({ leftOpen: open }),
   setLeftTab: tab => set({ leftTab: tab }),
